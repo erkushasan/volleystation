@@ -306,6 +306,27 @@ h2,h3{margin:0}
 .vsr-foot{display:flex;justify-content:space-between;font-size:9px;color:#777;margin-top:8px}
 @media (max-width:760px){.vsr{padding:10px}.vsr-h{grid-template-columns:1fr}.vsr-bottom{grid-template-columns:1fr 1fr}}
 
+/* ---------- Aşama 2-3 eklentileri ---------- */
+.pz.libero .n{background:var(--warn)}
+.pz.libero .tag{background:var(--warn)}
+.qp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.oppnum{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.oppnum .chip{min-width:40px;justify-content:center}
+.dirp{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.dirp .net{width:100%}
+.dgrid{display:grid;grid-template-columns:repeat(3,54px);gap:3px;background:var(--court);padding:4px;border:2px solid #fff;outline:2px solid var(--court-out)}
+.dz{height:40px;border:1px solid rgba(15,39,71,.25);background:rgba(255,255,255,.8);border-radius:5px;font-weight:800;font-size:14px}
+.dz.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.dz:disabled{opacity:.5;cursor:not-allowed}
+.dcap{font-size:10.5px;color:var(--muted);text-align:center;margin:3px 0}
+.tbl tr.skipd td{opacity:.45}
+.dirview{display:grid;grid-template-columns:minmax(260px,340px) minmax(260px,1fr);gap:18px;align-items:start;margin-top:8px}
+.flowgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:8px}
+.flowc{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.flowh{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:12.5px;margin-bottom:2px}
+.drill{display:grid;grid-template-columns:minmax(320px,1fr) minmax(320px,1fr);gap:12px;align-items:start}
+@media (max-width:900px){.drill,.dirview{grid-template-columns:1fr}}
+
 /* ---------- KPI ---------- */
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
 .kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
@@ -537,17 +558,20 @@ const ICONS = {
   ul:'<path d="M12 16V4M7 9l5-5 5 5M4 21h16"/>',
   chev:'<path d="M9 6l6 6-6 6"/>',
   play:'<path d="M7 4l13 8-13 8z"/>',
-  check:'<path d="M5 12l5 5 9-10"/>'
+  check:'<path d="M5 12l5 5 9-10"/>',
+  arrow:'<path d="M5 19L19 5M10 5h9v9"/>',
+  drill:'<path d="M6 7v10M3 10v4M18 7v10M21 10v4M6 12h12"/>'
 };
 function I(n){ return `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`; }
 
 /* ---------------- Veri saklama ---------------- */
-function defaultDb(){ return {version:1, teams:[], matches:[], currentMatchId:null, activeTeamId:null, settings:{flow:defaultFlow(), suggest:true}}; }
+function defaultDb(){ return {version:1, teams:[], matches:[], drills:[], currentMatchId:null, activeTeamId:null, settings:{flow:defaultFlow(), suggest:true, autoLibero:true, dirOn:false}}; }
 function migrate(d){
   const base = defaultDb();
   const out = Object.assign(base, d || {});
   out.teams = Array.isArray(out.teams) ? out.teams : [];
   out.matches = Array.isArray(out.matches) ? out.matches : [];
+  out.drills = (Array.isArray(out.drills) ? out.drills : []).filter(g => g && Array.isArray(g.acts) && Array.isArray(g.players));
   out.settings = Object.assign(defaultDb().settings, out.settings || {});
   const df = defaultFlow();
   for (const s of SKILLS){ out.settings.flow[s.k] = Object.assign({}, df[s.k], out.settings.flow[s.k] || {}); }
@@ -574,8 +598,14 @@ let db = loadDb();
 const ui = {
   view:'live', selPid:null, selSk:null, miniScope:'set', reportScope:'all',
   playerPid:null, playerScope:'all', setMetric:'pe', logSet:'all', logPid:'all', logType:'all',
-  seasonSel:null, seasonTeam:null, lineup:null, sub:null, edit:null, _ask:null
+  seasonSel:null, seasonTeam:null, lineup:null, sub:null, edit:null, _ask:null, _askCancel:null,
+  oppNum:null, dirSk:'A', dirPid:'all', dirScope:'all', devPid:null, devPid2:'', devMetric:'pts',
+  drillId:null, drillPid:null, drillSk:'S'
 };
+function resetMatchUi(){
+  Object.assign(ui, {reportScope:'all', playerPid:null, playerScope:'all', seasonTeam:null, seasonSel:null, logSet:'all', logPid:'all', logType:'all',
+                     oppNum:null, dirPid:'all', dirScope:'all', selPid:null, selSk:null});
+}
 
 const curMatch = () => db.matches.find(m => m.id === db.currentMatchId) || null;
 const activeTeam = () => db.teams.find(t => t.id === db.activeTeamId) || db.teams[0] || null;
@@ -596,7 +626,7 @@ function zoneOf(z, pid){ if (!pid) return 0; for (let i = 1; i <= 6; i++) if (z[
 /* ---------------- Olaylardan maç durumunu hesapla ---------------- */
 function compute(m){
   const R = {sets:{}, list:[], acts:[], opps:[], manual:[], rallies:[], info:{}, cur:null, wonU:0, wonO:0,
-             over:false, winner:null, status:'need', nextSet:1, closed:false};
+             over:false, winner:null, status:'need', nextSet:1, closed:false, skipped:0};
   if (!m) return R;
   const flow = m.flow || db.settings.flow;
   const rotOf = s => zoneOf(s.zones, s.ref) || 1;
@@ -606,6 +636,7 @@ function compute(m){
     const r = s.rally; r.winner = team; r.endId = e.id;
     R.rallies.push(r);
     if (team === 'U') s.us++; else s.them++;
+    r.us = s.us; r.them = s.them;
     const mx = Math.max(s.us, s.them);
     for (const p of [8, 16, 21]) if (mx >= p && !s.partials[p]) s.partials[p] = s.us + '-' + s.them;
     if (team === 'U' && s.serve === 'O') rotateZones(s.zones, 1);   // side-out: biz döneriz
@@ -620,7 +651,8 @@ function compute(m){
       const s = {n:e.set, startId:e.id, startTs:e.ts, lastTs:e.ts, us:0, them:0, serve:e.serve, firstServe:e.serve,
                  zones, startZones:Object.assign({}, zones), libs:[...libs], startLibs:[...libs],
                  setter:e.setter || null, ref:e.setter || zones[1], ended:false, forced:false, winner:null,
-                 partials:{}, subs:0, toU:0, toO:0, entered:new Set([...Object.values(zones), ...libs]), subIns:new Set()};
+                 partials:{}, subs:0, toU:0, toO:0, entered:new Set([...Object.values(zones), ...libs]), subIns:new Set(),
+                 pairs:{}, subCnt:{}, marks:[]};
       R.sets[e.set] = s;
       newRally(s);
       R.info[e.id] = {set:e.set, scoreU:0, scoreO:0, rot:s.rally.rot, phase:s.serve === 'U' ? 'BP' : 'SO', res:''};
@@ -630,6 +662,10 @@ function compute(m){
     if (e.t === 'close'){ R.closed = true; R.info[e.id] = {set:e.set, res:''}; R.list.push(e); continue; }
     const s = R.sets[e.set];
     if (!s) continue;
+    if (s.ended){   // set bittikten sonra kalan kayıtlar (eski bir kaydı düzenleyince oluşabilir) sayılmaz
+      R.info[e.id] = {set:e.set, scoreU:s.us, scoreO:s.them, rot:s.rally.rot, phase:s.rally.serve === 'U' ? 'BP' : 'SO', res:'', skipped:true};
+      R.list.push(e); R.skipped++; continue;
+    }
     if (e.ts) s.lastTs = Math.max(s.lastTs || 0, e.ts);
     const info = {set:e.set, scoreU:s.us, scoreO:s.them, rot:s.rally.rot, phase:s.rally.serve === 'U' ? 'BP' : 'SO', res:''};
     R.info[e.id] = info;
@@ -654,16 +690,24 @@ function compute(m){
       R.manual.push({e, info});
       point(s, e.team, e);
     } else if (e.t === 'sub'){
-      const z = zoneOf(s.zones, e.out);
-      if (z){ s.zones[z] = e.in; if (s.ref === e.out) s.ref = e.in; if (s.setter === e.out) s.setter = e.in; }
-      else { const i = s.libs.indexOf(e.out); if (i >= 0) s.libs[i] = e.in; }
-      s.subs++; s.entered.add(e.in); s.subIns.add(e.in);
+      const z = zoneOf(s.zones, e.out); const li = z ? -1 : s.libs.indexOf(e.out);
+      if ((!z && li < 0) || zoneOf(s.zones, e.in) || s.libs.includes(e.in)){ info.skipped = true; R.skipped++; }   // uygulanamayan değişiklik
+      else {
+        if (z){
+          s.zones[z] = e.in; if (s.ref === e.out) s.ref = e.in; if (s.setter === e.out) s.setter = e.in;
+          s.subs++; s.pairs[e.in] = e.out; s.pairs[e.out] = e.in;
+          s.subCnt[e.in] = (s.subCnt[e.in] || 0) + 1; s.subCnt[e.out] = (s.subCnt[e.out] || 0) + 1;
+          s.marks.push({k:'sub', at:s.us + s.them});
+        } else s.libs[li] = e.in;   // libero değişimi değişiklik hakkından sayılmaz
+        s.entered.add(e.in); s.subIns.add(e.in);
+      }
     } else if (e.t === 'rot'){
       rotateZones(s.zones, e.dir); s.rally.rot = rotOf(s);
     } else if (e.t === 'srv'){
       s.serve = e.team; s.rally.serve = e.team; info.phase = e.team === 'U' ? 'BP' : 'SO';
     } else if (e.t === 'to'){
       if (e.team === 'U') s.toU++; else s.toO++;
+      s.marks.push({k:'to', team:e.team, at:s.us + s.them});
     } else if (e.t === 'end'){
       s.forced = true; finish(s);
     }
@@ -766,9 +810,13 @@ function descEvent(m, e, full){
   switch (e.t){
     case 'act': {
       const lab = (EFFECT_LABELS[e.sk] || {})[e.ev] || '';
-      return `${pName(m, e.pid, full)} · ${SK[e.sk] ? SK[e.sk].tr : e.sk} <span class="evc ${EF_CLASS[e.ev]}">${esc(e.ev)}</span> <span class="muted">${esc(lab)}</span>`;
+      const dir = (e.z1 || e.z2) ? ` <span class="muted">· ${e.z1 || '?'}→${e.z2 || '?'}</span>` : '';
+      return `${pName(m, e.pid, full)} · ${SK[e.sk] ? SK[e.sk].tr : esc(e.sk)} <span class="evc ${EF_CLASS[e.ev]}">${esc(e.ev)}</span> <span class="muted">${esc(lab)}</span>${dir}`;
     }
-    case 'opp': return e.kind === 'err' ? `<b>Opp. error</b> <span class="muted">${esc(OPP_ERR_L[e.ty] || '')}</span>` : `<b>Opp. point</b> <span class="muted">${esc(OPP_PT_L[e.ty] || '')}</span>`;
+    case 'opp': {
+      const n = e.num != null ? ` <b>#${esc(e.num)}</b>` : '';
+      return e.kind === 'err' ? `<b>Opp. error</b>${n} <span class="muted">${esc(OPP_ERR_L[e.ty] || '')}</span>` : `<b>Opp. point</b>${n} <span class="muted">${esc(OPP_PT_L[e.ty] || '')}</span>`;
+    }
     case 'pt': return `<b>Point (no detail)</b> <span class="muted">${e.team === 'U' ? esc(m.teamName) : esc(m.opp)}</span>`;
     case 'sub': return `<b>Substitution</b> ${pName(m, e.in, full)} in, ${pName(m, e.out, full)} out`;
     case 'rot': return `<b>Rotation fix</b> <span class="muted">${e.dir === 1 ? 'forward (P1→P6)' : 'back (P6→P1)'}</span>`;
@@ -784,13 +832,14 @@ function plainDesc(m, e){ const d = document.createElement('div'); d.innerHTML =
 
 /* ---------------- Render çatısı ---------------- */
 const NAV = [
-  {g:'Maç'}, {v:'live', t:'Canlı Maç', i:'ball'}, {v:'matches', t:'Maçlar', i:'cal'}, {v:'teams', t:'Takım & Kadro', i:'users'},
+  {g:'Maç'}, {v:'live', t:'Canlı Maç', i:'ball'}, {v:'matches', t:'Maçlar', i:'cal'}, {v:'teams', t:'Takım & Kadro', i:'users'}, {v:'drill', t:'Antrenman', i:'drill'},
   {g:'Analiz'}, {v:'report', t:'Maç Raporu', i:'file'}, {v:'sets', t:'Set Analizi', i:'layers'}, {v:'player', t:'Oyuncu Analizi', i:'user'},
-  {v:'log', t:'Aksiyon Listesi', i:'rows'}, {v:'season', t:'Sezon Raporu', i:'chart'},
+  {v:'dirs', t:'Hücum & Yönler', i:'arrow'}, {v:'log', t:'Aksiyon Listesi', i:'rows'}, {v:'season', t:'Sezon Raporu', i:'chart'},
   {g:'Araçlar'}, {v:'settings', t:'Ayarlar & Yedek', i:'sliders'}
 ];
 const VIEWS = {live:renderLive, matches:renderMatches, teams:renderTeams, report:renderReport, sets:renderSets,
-               player:renderPlayer, log:renderLog, season:renderSeason, settings:renderSettings};
+               player:renderPlayer, log:renderLog, season:renderSeason, settings:renderSettings,
+               dirs:() => renderDirs(), drill:() => renderDrill()};
 
 function render(){ renderNav(); renderTop(); (VIEWS[ui.view] || renderLive)(); }
 function go(v){ ui.view = v; render(); const c = $('#content'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }
@@ -831,9 +880,19 @@ function emptyState(msg, btn){ return `<div class="card gate"><div class="gate-i
 
 /* ---------------- Değişiklik kaydı / geri alma ---------------- */
 const LIVE_TYPES = ['act', 'opp', 'pt', 'sub', 'rot', 'srv', 'to', 'end'];
+// Geri alma: her değişiklikten önce maçın olay listesinin kopyası saklanır (oturum boyunca, en çok 40 adım).
+const undoStack = [];
+function takeSnap(m){ return {id:m.id, events:JSON.stringify(m.events), flow:JSON.stringify(m.flow || null)}; }
+function pushSnap(sn, label){ sn.label = label; undoStack.push(sn); if (undoStack.length > 40) undoStack.shift(); }
+function afterEdit(m, msg){
+  const C = compute(m); applySuggestion(m, C); render();
+  if (C.skipped) toast(`${msg} — dikkat: ${C.skipped} kayıt artık sayılmıyor (set daha erken bitti veya değişiklik uygulanamadı). Aksiyon Listesi'nde soluk görünür.`, 'warn');
+  else toast(msg, 'ok');
+}
 function commit(evs){
-  const m = curMatch(); if (!m) return;
+  const m = curMatch(); if (!m) return false;
   evs = Array.isArray(evs) ? evs : [evs];
+  const sn = takeSnap(m);
   const before = compute(m);
   let C = before, n = 0;
   for (const ev of evs){
@@ -845,9 +904,11 @@ function commit(evs){
     m.events.push(ev); n++;
     C = compute(m);
   }
-  if (!n) return;
+  if (!n) return false;
+  pushSnap(sn, n > 1 ? n + ' kayıt' : plainDesc(m, m.events[m.events.length - 1]));
   saveDb();
   postChange(m, before, C);
+  return true;
 }
 function postChange(m, before, C){
   applySuggestion(m, C);
@@ -871,10 +932,17 @@ function applySuggestion(m, C){
 }
 function undo(){
   const m = curMatch();
-  if (!m || !m.events.length) return toast('Geri alınacak işlem yok', 'warn');
-  const e = m.events.pop();
-  saveDb();
-  toast('Geri alındı: ' + plainDesc(m, e));
+  if (!m) return toast('Geri alınacak işlem yok', 'warn');
+  let i = undoStack.length - 1; while (i >= 0 && undoStack[i].id !== m.id) i--;
+  if (i >= 0){   // kayıt, silme, düzenleme, diziliş düzeltme… hepsi geri alınabilir
+    const sn = undoStack.splice(i, 1)[0];
+    m.events = JSON.parse(sn.events); const fl = JSON.parse(sn.flow); if (fl) m.flow = fl;
+    saveDb(); toast('Geri alındı: ' + sn.label);
+  } else {       // sayfa yenilendiyse kopya yoktur: son kaydı sil
+    if (!m.events.length) return toast('Geri alınacak işlem yok', 'warn');
+    const e = m.events.pop();
+    saveDb(); toast('Geri alındı: ' + plainDesc(m, e));
+  }
   applySuggestion(m, compute(m));
   if (ui.lineup || ui.sub) closeModal();
   render();
@@ -886,8 +954,9 @@ function delEvent(id){
   if (e.t === 'start' && m.events.slice(idx + 1).some(x => x.set >= e.set))
     return toast('Set başlangıcı silinemez — ilk 6\'yı düzeltmek için düzenle simgesini kullan', 'warn');
   ask(`Bu kayıt silinsin mi?<br><span class="muted">${descEvent(m, e, true)}</span><br><br>Skor, servis ve rotasyon yeniden hesaplanır.`, 'Sil', () => {
+    const sn = takeSnap(m); const label = 'silme · ' + plainDesc(m, e);
     m.events.splice(m.events.findIndex(x => x.id === id), 1);
-    saveDb(); applySuggestion(m, compute(m)); render(); toast('Kayıt silindi');
+    pushSnap(sn, label); saveDb(); afterEdit(m, 'Kayıt silindi');
   });
 }
 
@@ -949,16 +1018,17 @@ function gateHtml(m, C){
     </div></div>`;
 }
 function courtHtml(m, C){
-  const s = C.cur; const rot = zoneOf(s.zones, s.ref) || 1;
+  const s = C.cur; const rot = zoneOf(s.zones, s.ref) || 1; const sw = liberoSwap(m, s);
   const cell = z => {
-    const pid = s.zones[z]; const p = pById(m, pid) || {num:'?', name:'?'};
+    const isLib = !!(sw && sw.z === z); const pid = isLib ? sw.lib : s.zones[z]; const p = pById(m, pid) || {num:'?', name:'?'};
     const isSet = s.setter && s.setter === pid; const isSrv = z === 1 && s.serve === 'U';
-    return `<button class="pz ${ui.selPid === pid ? 'sel' : ''} ${isSet ? 'setter' : ''}" onclick="selPlayer('${pid}')" title="${esc(p.name)} · zone ${z}">
-      <span class="zl">${z}</span>${isSet ? '<span class="tag">SETTER</span>' : ''}
+    return `<button class="pz ${ui.selPid === pid ? 'sel' : ''} ${isSet ? 'setter' : ''} ${isLib ? 'libero' : ''}" onclick="selPlayer('${pid}')" title="${esc(p.name)} · zone ${z}">
+      <span class="zl">${z}</span>${isLib ? '<span class="tag">LIBERO</span>' : isSet ? '<span class="tag">SETTER</span>' : ''}
       <span class="n">${esc(p.num)}</span><span class="nm">${esc(shortName(p.name))}</span>
       ${isSrv ? `<span class="srvb" title="Server">${I('ball')}</span>` : ''}</button>`;
   };
-  const libs = s.libs.map(pid => { const p = pById(m, pid); return p ? `<button class="chip lib ${ui.selPid === pid ? 'sel' : ''}" onclick="selPlayer('${pid}')"><b>${esc(p.num)}</b> ${esc(shortName(p.name))} <i>L</i></button>` : ''; }).join('');
+  const swOut = sw && pById(m, sw.out);
+  const libs = s.libs.filter(pid => !(sw && sw.lib === pid)).map(pid => { const p = pById(m, pid); return p ? `<button class="chip lib ${ui.selPid === pid ? 'sel' : ''}" onclick="selPlayer('${pid}')"><b>${esc(p.num)}</b> ${esc(shortName(p.name))} <i>L</i></button>` : ''; }).join('');
   const onCourt = new Set([...Object.values(s.zones), ...s.libs]);
   const bench = m.players.filter(p => !onCourt.has(p.id)).sort(byNum)
     .map(p => `<button class="chip ${ui.selPid === p.id ? 'sel' : ''}" onclick="selPlayer('${p.id}')"><b>${esc(p.num)}</b> ${esc(shortName(p.name))}</button>`).join('');
@@ -970,6 +1040,7 @@ function courtHtml(m, C){
         <div class="crow back">${[5, 6, 1].map(cell).join('')}</div></div>
     </div>
     <div class="rot-hint">${I('rot')} Rotation: <b>P1 → P6 → P5 → P4 → P3 → P2</b> · side-out'ta 2. bölgedeki oyuncu servise geçer</div>
+    ${swOut ? `<div class="sub-h">Replaced by libero <span class="muted">· comes back in the front row</span></div><div class="chips"><button class="chip ${ui.selPid === sw.out ? 'sel' : ''}" onclick="selPlayer('${sw.out}')"><b>${esc(swOut.num)}</b> ${esc(shortName(swOut.name))}</button></div>` : ''}
     ${libs ? `<div class="sub-h">Libero</div><div class="chips">${libs}</div>` : ''}
     <div class="sub-h">Bench</div><div class="chips">${bench || '<span class="muted sm">No bench players</span>'}</div>
     <div class="court-tools">
@@ -1005,10 +1076,14 @@ function inputHtml(m, C){
     <div class="lbl">Skill</div><div class="skills">${skills}</div>
     <div class="lbl">Evaluation${sk ? ` <span class="muted">· ${SK[sk].tr}</span>` : ''}</div><div class="effs">${effs}</div>
     <div class="lbl">Opponent <span class="muted">· points not credited to our players</span></div>
+    <div class="oppnum"><span class="sm b">Opp. player #</span>${oppNumList(m).map(n => `<button class="chip ${ui.oppNum === n ? 'sel' : ''}" onclick="selOppNum(${n})"><b>${n}</b></button>`).join('')}
+      <input class="inp sm" type="number" inputmode="numeric" min="0" max="99" placeholder="+ No" style="width:76px" onchange="addOppNum(this.value)"><span class="muted sm">optional · pick before tapping below</span></div>
     <div class="opp-grid">
       <div class="opp-box good"><div class="opp-t">Opponent error <span>+1 ${esc(m.teamName)}</span></div><div class="opp-btns">${oppBtns(OPP_ERR, 'err')}</div></div>
       <div class="opp-box bad"><div class="opp-t">Opponent point <span>+1 ${esc(m.opp)}</span></div><div class="opp-btns">${oppBtns(OPP_PT, 'pt')}</div></div>
-    </div>`;
+    </div>
+    <div class="qp"><span class="muted sm">Point without detail:</span><button class="btn sm" onclick="quickPt('U')">+1 ${esc(m.teamName)}</button><button class="btn sm" onclick="quickPt('O')">+1 ${esc(m.opp)}</button></div>
+    ${dirPanelHtml(m, C)}`;
 }
 function feedHtml(m, C){
   const evs = C.list.filter(e => C.info[e.id] && C.info[e.id].set === C.cur.n).slice().reverse().slice(0, 120);
@@ -1059,15 +1134,76 @@ function pickEffect(ev){
   if (!tapGuard()) return;
   commit({t:'act', pid:ui.selPid, sk:ui.selSk, ev});
 }
-function oppEv(kind, ty){ if (!tapGuard()) return; commit({t:'opp', kind, ty}); }
+function oppEv(kind, ty){
+  if (!tapGuard()) return;
+  const ev = {t:'opp', kind, ty}; if (ui.oppNum != null) ev.num = ui.oppNum;
+  ui.oppNum = null; commit(ev);
+}
+function quickPt(team){ if (!tapGuard()) return; commit({t:'pt', team}); }
+// Rakip forma numaraları: maça eklenenler + kayıtlarda geçenler
+function oppNumList(m){
+  const all = [...(m.oppNums || []), ...m.events.filter(e => e.t === 'opp' && e.num != null).map(e => e.num)].map(Number);
+  return [...new Set(all.filter(n => Number.isInteger(n) && n >= 0 && n <= 99))].sort((a, b) => a - b);
+}
+function selOppNum(n){ ui.oppNum = ui.oppNum === n ? null : n; renderLive(); }
+function addOppNum(v){
+  const n = Number(v); if (v === '' || !Number.isInteger(n) || n < 0 || n > 99) return toast('Forma numarası 0–99 arasında olmalı', 'warn');
+  const m = curMatch(); m.oppNums = [...new Set([...(m.oppNums || []), n])]; ui.oppNum = n; saveDb(); renderLive();
+}
+// Libero otomatik: arka hattaki orta oyuncunun yerine sahada libero gösterilir (orta oyuncu servis atarken hariç). Sadece görünüm; kayıtlar değişmez.
+function liberoSwap(m, s){
+  if (!db.settings.autoLibero || !s.libs.length) return null;
+  for (const z of [5, 6, 1]){
+    if (z === 1 && s.serve === 'U') continue;
+    const p = pById(m, s.zones[z]);
+    if (p && p.pos === 'MB') return {z, lib:s.libs[0], out:p.id};
+  }
+  return null;
+}
+// Top yönü: son kaydedilen Serve / Attack için başlangıç (bizim saha) ve bitiş (rakip saha) bölgesi
+const OUR_ZONES = [[4, 3, 2], [7, 8, 9], [5, 6, 1]];   // fileden geriye doğru
+const OPP_ZONES = [[1, 6, 5], [9, 8, 7], [2, 3, 4]];   // uzaktan fileye doğru (ayna)
+function dirTarget(C){
+  if (C.status !== 'live') return null;
+  for (let i = C.acts.length - 1; i >= 0; i--){
+    const x = C.acts[i]; if (x.info.set !== C.cur.n) break;
+    if (x.e.sk === 'S' || x.e.sk === 'A') return x.e;
+  }
+  return null;
+}
+function dirPanelHtml(m, C){
+  if (!db.settings.dirOn) return `<div class="qp"><button class="link sm" onclick="toggleDir(true)">+ Ball direction panel (optional)</button></div>`;
+  const e = dirTarget(C);
+  const grid = (rows, key) => rows.map(r => r.map(z => `<button class="dz ${e && e[key] === z ? 'on' : ''}" ${e ? '' : 'disabled'} onclick="setDir('${key}',${z})">${z}</button>`).join('')).join('');
+  return `<div class="lbl">Ball direction <span class="muted">· ${e ? `${pName(m, e.pid)} ${SK[e.sk].tr} <span class="evc ${EF_CLASS[e.ev]}">${esc(e.ev)}</span>` : 'record a Serve or Attack first'}</span> <button class="link sm" onclick="toggleDir(false)">Hide</button></div>
+    <div class="dirp"><div>
+        <div class="dcap">Opponent court · end zone</div><div class="dgrid">${grid(OPP_ZONES, 'z2')}</div>
+        <div class="net">NET</div>
+        <div class="dgrid">${grid(OUR_ZONES, 'z1')}</div><div class="dcap">Our court · start zone</div></div>
+      <div class="muted sm" style="flex:1;min-width:150px;line-height:1.5">Optional. After a Serve or Attack is recorded, tap where it started (our court) and where it landed (opponent court). It never blocks the next entry; results appear under <b>Hücum &amp; Yönler</b>.</div></div>`;
+}
+function toggleDir(v){ db.settings.dirOn = v; saveDb(); renderLive(); }
+function setDir(key, z){
+  const m = curMatch(); const e = dirTarget(compute(m)); if (!e) return;
+  if (e[key] === z) delete e[key]; else e[key] = z;
+  saveDb(); renderLive();
+}
 function manualRot(dir){ commit({t:'rot', dir}); }
 function toggleServe(){ const C = compute(curMatch()); if (C.status !== 'live') return; commit({t:'srv', team:C.cur.serve === 'U' ? 'O' : 'U'}); }
-function timeout(team){ commit({t:'to', team}); toast('Mola kaydedildi'); }
-function askEndSet(){ const C = compute(curMatch()); if (C.status !== 'live') return; ask(`${C.cur.n}. set <b>${C.cur.us} – ${C.cur.them}</b> skoruyla bitirilsin mi?`, 'Seti Bitir', () => commit({t:'end'})); }
+function timeout(team){
+  const C = compute(curMatch()); if (C.status !== 'live') return;
+  const save = () => { if (commit({t:'to', team})) toast('Timeout kaydedildi'); };
+  if ((team === 'U' ? C.cur.toU : C.cur.toO) >= 2) ask('Bu sette bu takım için 2 mola zaten kaydedildi (kural sınırı). Yine de eklensin mi?', 'Ekle', save, false);
+  else save();
+}
+function askEndSet(){ const C = compute(curMatch()); if (C.status !== 'live') return;
+  if (C.cur.us === C.cur.them) return toast('Skor berabereyken set bitirilemez — önce skoru düzelt', 'warn'); ask(`${C.cur.n}. set <b>${C.cur.us} – ${C.cur.them}</b> skoruyla bitirilsin mi?`, 'Seti Bitir', () => commit({t:'end'})); }
 function askCloseMatch(){
   ask('Maç şu anki set skoruyla bitirilsin mi? (Örneğin hazırlık maçlarında set sayısı farklıysa.) Geri Al ile tekrar açabilirsin.', 'Maçı Bitir', () => {
     const m = curMatch(); const before = compute(m);
+    const sn = takeSnap(m);
     m.events.push({t:'close', set:before.cur ? before.cur.n : 1, id:uid(), ts:Date.now()});
+    pushSnap(sn, 'maçı bitirme');
     saveDb(); postChange(m, before, compute(m));
   });
 }
@@ -1076,8 +1212,14 @@ function askCloseMatch(){
 const SK_MAP = {S:'S', R:'R', K:'R', A:'A', H:'A', B:'B', D:'D', E:'E', P:'E', F:'F', T:'F'};
 function parseToken(m, t){
   const low = t.toLocaleLowerCase('tr');
-  if (low === 'oe' || low === 'rh') return {ok:true, ev:{t:'opp', kind:'err', ty:'F'}};
-  if (low === 'op' || low === 'rs') return {ok:true, ev:{t:'opp', kind:'pt', ty:'A'}};
+  // oe / op + isteğe bağlı tür (s a b f) + isteğe bağlı rakip forma no:  oes  opa12  op7
+  const mo = low.match(/^(oe|rh|op|rs)([sabf])?(\d{1,2})?$/);
+  if (mo){
+    const kind = (mo[1] === 'oe' || mo[1] === 'rh') ? 'err' : 'pt';
+    const ev = {t:'opp', kind, ty:mo[2] ? mo[2].toUpperCase() : (kind === 'err' ? 'F' : 'A')};
+    if (mo[3] !== undefined) ev.num = Number(mo[3]);
+    return {ok:true, ev};
+  }
   const mm = t.toLocaleUpperCase('tr').replace(/İ/g, 'I').match(/^(\d{1,2})([A-Z])([#+!\-\/=])$/);
   if (!mm) return {ok:false};
   const sk = SK_MAP[mm[2]]; if (!sk) return {ok:false};
@@ -1091,7 +1233,7 @@ function previewCode(v){
   box.innerHTML = toks.map(t => {
     const r = parseToken(m, t);
     if (!r.ok) return `<span class="bad">${esc(t)} ?${r.why ? ' (' + r.why + ')' : ''}</span>`;
-    if (r.ev.t === 'opp') return `<span>${r.ev.kind === 'err' ? 'Opponent error' : 'Opponent point'}</span>`;
+    if (r.ev.t === 'opp') return `<span>${r.ev.kind === 'err' ? 'Opponent error' : 'Opponent point'} · ${esc((r.ev.kind === 'err' ? OPP_ERR_L : OPP_PT_L)[r.ev.ty])}${r.ev.num != null ? ' · #' + r.ev.num : ''}</span>`;
     return `<span>#${esc(r.p.num)} ${esc(shortName(r.p.name))} · ${SK[r.ev.sk].tr} ${esc(r.ev.ev)} (${esc(EFFECT_LABELS[r.ev.sk][r.ev.ev])})</span>`;
   }).join('');
 }
@@ -1111,12 +1253,13 @@ function openModal(html, cls = '', backdropClose = true){
   $('#modal-root').innerHTML = `<div class="modal-bg" ${backdropClose ? 'onclick="if(event.target===this)closeModal()"' : ''}><div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
 function closeModal(){ $('#modal-root').innerHTML = ''; ui.lineup = null; ui.sub = null; ui.edit = null; }
-function ask(msg, okLabel, fn, danger = true){
-  ui._ask = fn;
+function ask(msg, okLabel, fn, danger = true, onCancel = null){
+  ui._ask = fn; ui._askCancel = onCancel;
   openModal(`<div class="modal-h"><h3>Onay</h3></div><div class="modal-b"><p style="margin:0;line-height:1.5">${msg}</p></div>
-    <div class="modal-f"><button class="btn" onclick="closeModal()">Vazgeç</button><button class="btn ${danger ? 'dan-solid' : 'pri'}" id="askOk" onclick="runAsk()">${okLabel}</button></div>`, 'sm');
+    <div class="modal-f"><button class="btn" onclick="cancelAsk()">Vazgeç</button><button class="btn ${danger ? 'dan-solid' : 'pri'}" id="askOk" onclick="runAsk()">${okLabel}</button></div>`, 'sm', !onCancel);
 }
-function runAsk(){ const f = ui._ask; ui._ask = null; closeModal(); if (f) f(); }
+function runAsk(){ const f = ui._ask; ui._ask = null; ui._askCancel = null; closeModal(); if (f) f(); }
+function cancelAsk(){ const f = ui._askCancel; ui._ask = null; ui._askCancel = null; closeModal(); if (f) f(); }
 function toast(msg, type = 'info'){
   const el = document.createElement('div'); el.className = 'toast ' + type; el.textContent = msg;
   $('#toasts').appendChild(el);
@@ -1238,17 +1381,23 @@ function lnSave(){
   const libs = d.libs.filter(Boolean);
   const doSave = () => {
     const payload = {zones:Object.assign({}, d.zones), libs, setter:d.setter || null, serve:d.serve};
+    const sn = takeSnap(m);
     if (L.editId){
       const e = m.events.find(x => x.id === L.editId);
       if (e) Object.assign(e, payload);
-      saveDb(); closeModal(); applySuggestion(m, compute(m)); render(); toast(`${L.set}. set dizilişi güncellendi`, 'ok');
+      pushSnap(sn, L.set + '. set diziliş düzeltme');
+      saveDb(); closeModal(); afterEdit(m, `${L.set}. set dizilişi güncellendi`);
     } else {
       const setNo = L.set;
       m.events.push(Object.assign({t:'start', set:setNo, id:uid(), ts:Date.now()}, payload));
+      pushSnap(sn, setNo + '. set başlangıcı');
       saveDb(); closeModal(); ui.miniScope = 'set'; applySuggestion(m, compute(m)); go('live'); toast(`${setNo}. set başladı`, 'ok');
     }
   };
-  if (!d.setter) ask('Pasör işaretlenmedi. Rotasyon numaraları (P1–P6) 1. bölgedeki oyuncuya göre hesaplanacak. Devam edilsin mi?', 'Devam', doSave, false);
+  if (!d.setter){
+    const keep = ui.lineup;   // "Vazgeç" denirse girilen diziliş kaybolmasın
+    ask('Pasör işaretlenmedi. Rotasyon numaraları (P1–P6) 1. bölgedeki oyuncuya göre hesaplanacak. Devam edilsin mi?', 'Devam', doSave, false, () => { ui.lineup = keep; renderLineup(); });
+  }
   else doSave();
 }
 
@@ -1257,6 +1406,13 @@ function openSub(){ const C = compute(curMatch()); if (C.status !== 'live') retu
 function renderSub(){
   const m = curMatch(), C = compute(m), s = C.cur, S = ui.sub;
   const onSet = new Set([...Object.values(s.zones), ...s.libs]);
+  const warns = []; const nm = pid => { const p = pById(m, pid); return p ? '#' + esc(p.num) : '?'; };
+  if (S.out && zoneOf(s.zones, S.out)){
+    if (s.subs >= 6) warns.push('Bu sette 6 değişiklik hakkı doldu.');
+    if (S.inn && s.pairs[S.out] && s.pairs[S.out] !== S.inn) warns.push(`${nm(S.out)} yalnızca ${nm(s.pairs[S.out])} ile değişebilir.`);
+    if (S.inn && s.pairs[S.inn] && s.pairs[S.inn] !== S.out) warns.push(`${nm(S.inn)} yalnızca ${nm(s.pairs[S.inn])} yerine girebilir.`);
+    if ((s.subCnt[S.out] || 0) >= 2 || (S.inn && (s.subCnt[S.inn] || 0) >= 2)) warns.push('Seçilen oyuncu bu sette giriş-çıkış hakkını kullandı.');
+  }
   const outBtn = (pid, lab) => { const p = pById(m, pid); if (!p) return ''; return `<button class="pick ${S.out === pid ? 'on out' : ''}" onclick="ui.sub.out='${pid}';renderSub()"><b>${esc(p.num)}</b><span>${esc(p.name)}<small>${lab}</small></span></button>`; };
   const outs = [4, 3, 2, 5, 6, 1].map(z => outBtn(s.zones[z], 'Zone ' + z)).join('') + s.libs.map(pid => outBtn(pid, 'Libero')).join('');
   const ins = m.players.filter(p => !onSet.has(p.id)).sort(byNum).map(p => `<button class="pick ${S.inn === p.id ? 'on in' : ''}" onclick="ui.sub.inn='${p.id}';renderSub()"><b>${esc(p.num)}</b><span>${esc(p.name)}<small>${POS[p.pos] || ''}</small></span></button>`).join('');
@@ -1264,7 +1420,8 @@ function renderSub(){
     <div class="modal-b"><div class="grid2" lang="en">
       <div><div class="sub-h" style="margin-top:0">Player out</div><div class="ln-list" style="grid-template-columns:1fr">${outs}</div></div>
       <div><div class="sub-h" style="margin-top:0">Player in</div><div class="ln-list" style="grid-template-columns:1fr">${ins || '<span class="muted sm">No bench players</span>'}</div></div>
-    </div><div class="note">Substitutions this set: <b>${s.subs}</b> / 6. Giren oyuncu, çıkan oyuncunun bölgesine geçer.</div></div>
+    </div><div class="note">Substitutions this set: <b>${s.subs}</b> / 6. Giren oyuncu, çıkan oyuncunun bölgesine geçer. Libero değişimi haktan sayılmaz.</div>
+    ${warns.length ? `<div class="note warn"><b>Kural uyarısı:</b> ${warns.join(' ')} İstersen yine de kaydedebilirsin.</div>` : ''}</div>
     <div class="modal-f"><button class="btn" onclick="closeModal()">Vazgeç</button><button class="btn pri" ${S.out && S.inn ? '' : 'disabled'} onclick="subSave()">${I('swap')} Save substitution</button></div>`, '');
 }
 function subSave(){ const S = ui.sub; if (!S || !S.out || !S.inn) return; closeModal(); commit({t:'sub', out:S.out, in:S.inn}); toast('Değişiklik kaydedildi', 'ok'); }
@@ -1372,6 +1529,26 @@ function oppCells(o){
     <td>${DOT}</td><td>${dv(o.aErr)}</td><td>${dv(o.aBlo)}</td><td>${dv(o.atk)}</td><td class="sep">${DOT}</td>
     <td class="sh">${dv(o.blk)}</td>`;
 }
+// Rakip oyuncu satırları: sadece forma numarası girilen rakip sayı/hataları
+function oppRows(D, ns){
+  const by = {};
+  for (const x of D.opps){
+    if (x.e.num == null) continue;
+    const o = by[x.e.num] = by[x.e.num] || {pt:{}, err:{}, p:0, e:0};
+    if (x.e.kind === 'pt'){ o.pt[x.e.ty] = (o.pt[x.e.ty] || 0) + 1; o.p++; } else { o.err[x.e.ty] = (o.err[x.e.ty] || 0) + 1; o.e++; }
+  }
+  const nums = Object.keys(by).map(Number).sort((a, b) => a - b);
+  if (!nums.length) return `<tr><td colspan="${ns + 18}" class="note" style="white-space:normal">Rakip forma numarası girilmedi — takım değerleri bizim kayıtlarımızdan türetildi. Canlı Maç'ta "Opp. player #" ile numara seçersen rakip oyuncular burada listelenir.</td></tr>`;
+  return nums.map(n => {
+    const o = by[n]; const wl = o.p - o.e;
+    return `<tr><td class="no">${n}</td><td class="nm">Opp. #${n}</td><td colspan="${ns}" class="sep"></td>
+      <td class="sh b">${dv(o.p)}</td><td class="sh">${DOT}</td><td class="sh sep">${wl ? (wl > 0 ? '+' + wl : wl) : DOT}</td>
+      <td>${DOT}</td><td>${dv(o.err.S)}</td><td class="sep">${dv(o.pt.S)}</td>
+      <td class="sh">${DOT}</td><td class="sh">${DOT}</td><td class="sh">${DOT}</td><td class="sh sep">${DOT}</td>
+      <td>${DOT}</td><td>${dv(o.err.A)}</td><td>${DOT}</td><td>${dv(o.pt.A)}</td><td class="sep">${DOT}</td>
+      <td class="sh">${dv(o.pt.B)}</td></tr>`;
+  }).join('');
+}
 function repHead(name, ns){
   return `<thead><tr class="th1"><th colspan="2" class="tname">${esc(name)}</th><th colspan="${ns}" class="sep">Set</th><th colspan="3" class="sh sep">Points</th><th colspan="3" class="sep">Serve</th><th colspan="4" class="sh sep">Reception</th><th colspan="5" class="sep">Attack</th><th class="sh">BK</th></tr>
     <tr class="th2"><th></th><th></th>${range(1, ns).map(n => `<th class="${n === ns ? 'sep' : ''}">${n}</th>`).join('')}<th class="sh">Tot</th><th class="sh">BP</th><th class="sh sep">W-L</th><th>Tot</th><th>Err</th><th class="sep">Pts</th><th class="sh">Tot</th><th class="sh">Err</th><th class="sh">Pos%</th><th class="sh sep">(Exc%)</th><th>Tot</th><th>Err</th><th>Blo</th><th>Pts</th><th class="sep">Pts%</th><th class="sh">Pts</th></tr></thead>`;
@@ -1400,7 +1577,7 @@ function reportSheet(m, C, scope){
     <tr class="ptot"><td colspan="2" class="nm">Players total</td><td colspan="${ns}" class="sep"></td>${repCells(statOf(D.acts))}</tr>
     ${pwRows(C, sets, ns, [], DD => repCells(statOf(DD.acts)), wonBreakdown)}</tbody></table></div>`;
   const oppTable = `<div class="tw"><table class="vt">${repHead(m.opp, ns)}<tbody>
-    <tr><td colspan="${ns + 18}" class="note" style="white-space:normal">Rakip oyuncu bazında takip edilmedi — takım değerleri bizim kayıtlarımızdan türetildi.</td></tr>
+    ${oppRows(D, ns)}
     <tr class="ptot"><td colspan="2" class="nm">Team total</td><td colspan="${ns}" class="sep"></td>${oppCells(oppDerived(D))}</tr>
     ${pwRows(C, sets, ns, [], DD => oppCells(oppDerived(DD)), DD => oppDerived(DD))}</tbody></table></div>`;
   // Üst kısım
@@ -1421,6 +1598,10 @@ function reportSheet(m, C, scope){
   const atkT = (title, list) => { const st = statOf(list); return `<div class="at">${title}</div><table><tr><th>Err</th><th>Blo</th><th>Pts</th><th>Pts%</th><th>Tot</th></tr>
     <tr><td>${st.A['=']}</td><td>${st.A['/']}</td><td>${st.A['#']}</td><td class="b">${pv(aKill(st)).replace(DOT, '–')}</td><td class="b">${st.A.t}</td></tr></table>`; };
   const oppSO = D.rallies.filter(r => r.serve === 'U'); const oppSOw = oppSO.filter(r => r.winner === 'O').length;
+  // Karşılama sayısı: servis hatasıyla biten ralliler karşılama sayılmaz
+  const oppSrvErr = D.opps.filter(x => x.e.kind === 'err' && x.e.ty === 'S').length, ourSrvErr = D.acts.filter(x => x.e.sk === 'S' && x.info.res === 'O').length;
+  const ourRec = Math.max(0, rs.so.t - oppSrvErr), ourRecW = Math.max(0, rs.so.w - oppSrvErr);
+  const oppRec = Math.max(0, oppSO.length - ourSrvErr), oppRecW = Math.max(0, oppSOw - ourSrvErr);
   const oppBP = D.rallies.filter(r => r.serve === 'O'); const oppBPw = oppBP.filter(r => r.winner === 'O').length;
   return `<div class="vsr">
     <div class="vsr-top"><span>${esc(dateSlash(m.date))}</span><span class="brand">VOLEYSTAT</span><span></span></div>
@@ -1438,15 +1619,15 @@ function reportSheet(m, C, scope){
     <div class="vsr-bottom">
       <div class="vb"><div class="vb-t">${esc(m.teamName)}</div>
         <table><tr><th>Rot.</th><th>SO</th><th>BP</th><th>+/−</th></tr>${rotRows}</table>
-        <div class="kv2"><span>Reception <b>${rs.so.t}</b></span><span>Points SO <b>${rs.so.w}</b></span></div>
-        <div class="each">Each ${each(rs.so.t, rs.so.w)} receptions 1 point</div>
+        <div class="kv2"><span>Reception <b>${ourRec}</b></span><span>Points SO <b>${ourRecW}</b></span></div>
+        <div class="each">Each ${each(ourRec, ourRecW)} receptions 1 point</div>
         <div class="kv2"><span>Serve <b>${rs.bp.t}</b></span><span>Points BP <b>${rs.bp.w}</b></span></div>
         <div class="each">Each ${each(rs.bp.t, rs.bp.w)} serves 1 break point</div></div>
       <div class="vb"><div class="vb-t">${esc(m.teamName)} · Attack</div>
         ${atkT('1st attack AFTER POSITIVE RECEPTION (#+)', ats.good)}${atkT('1st attack AFTER NEGATIVE RECEPTION (!-/)', ats.bad)}${atkT('Attack on dig / freeball', ats.cnt)}${atkT('All attacks', ats.all)}</div>
       <div class="vb"><div class="vb-t">${esc(m.opp)}</div>
-        <div class="kv2"><span>Reception <b>${oppSO.length}</b></span><span>Points SO <b>${oppSOw}</b></span></div>
-        <div class="each">Each ${each(oppSO.length, oppSOw)} receptions 1 point</div>
+        <div class="kv2"><span>Reception <b>${oppRec}</b></span><span>Points SO <b>${oppRecW}</b></span></div>
+        <div class="each">Each ${each(oppRec, oppRecW)} receptions 1 point</div>
         <div class="kv2"><span>Serve <b>${oppBP.length}</b></span><span>Points BP <b>${oppBPw}</b></span></div>
         <div class="each">Each ${each(oppBP.length, oppBPw)} serves 1 break point</div>
         <div class="kv2" style="margin-top:8px"><span>Timeouts</span><b>${sets.reduce((a, s) => a + s.toU, 0)} – ${sets.reduce((a, s) => a + s.toO, 0)}</b></div>
@@ -1605,6 +1786,8 @@ function renderSets(){
           return `<div class="kv"><span><b>${s.n}. Set</b> <span class="muted">${s.us}-${s.them}</span></span><span>${best ? `En verimli: <b>#${esc(best.p.num)} ${esc(shortName(best.p.name))}</b> (${best.st.pts}/${best.st.err})` : '–'}${worst ? ` · En çok hata: <b>#${esc(worst.p.num)}</b> (${worst.st.err})` : ''}</span></div>`;
         }).join('')}</div>
       </div>
+      <div class="tbar">Skor akışı<span>Çizgi = sayı farkı (biz − rakip) · mavi alan öndeyiz, turuncu gerideyiz · ▲ mola · ◆ değişiklik</span></div>
+      <div class="flowgrid">${sets.map(s => flowChart(C, s)).join('')}</div>
       <div class="tbar">Oyuncu × Set<span>Hücreler seçilen ölçütü gösterir · – = o sette oynamadı</span></div>
       <div class="toolbar no-print" style="margin:8px 0">${Object.entries(METRICS).map(([k, v]) => `<button class="btn sm ${ui.setMetric === k ? 'pri' : ''}" onclick="ui.setMetric='${k}';renderSets()">${v.l}</button>`).join('')}</div>
       <div class="tw"><table class="tbl"><thead><tr><th class="c">No</th><th class="br">Oyuncu</th>${sets.map(s => `<th class="c">${s.n}. Set <span class="muted">${s.us}-${s.them}</span></th>`).join('')}<th class="c g1">Maç</th></tr></thead>
@@ -1686,8 +1869,8 @@ function renderLog(){
     const info = C.info[e.id] || {}; const res = info.res;
     const sc = res ? `${info.scoreU + (res === 'U' ? 1 : 0)}-${info.scoreO + (res === 'O' ? 1 : 0)}` : '';
     const editable = e.t === 'act' || e.t === 'opp' || e.t === 'start';
-    return `<tr><td class="c muted">${idx[e.id]}</td><td class="c">${info.set || ''}</td><td class="c b ${res === 'U' ? 'pos' : res === 'O' ? 'neg' : ''}">${sc}</td><td class="c">${info.rot ? 'P' + info.rot : ''}</td><td class="c muted">${['act', 'opp', 'pt'].includes(e.t) ? (info.phase === 'BP' ? 'BP' : 'SO') : ''}</td>
-      <td style="white-space:normal">${descEvent(m, e, true)}</td><td class="c">${res === 'U' ? '<span class="pos b">+1 biz</span>' : res === 'O' ? '<span class="neg b">+1 rakip</span>' : ''}</td>
+    return `<tr class="${info.skipped ? 'skipd' : ''}"><td class="c muted">${idx[e.id]}</td><td class="c">${info.set || ''}</td><td class="c b ${res === 'U' ? 'pos' : res === 'O' ? 'neg' : ''}">${sc}</td><td class="c">${info.rot ? 'P' + info.rot : ''}</td><td class="c muted">${['act', 'opp', 'pt'].includes(e.t) ? (info.phase === 'BP' ? 'BP' : 'SO') : ''}</td>
+      <td style="white-space:normal">${descEvent(m, e, true)}${info.skipped ? ' <span class="neg sm">(sayılmadı)</span>' : ''}</td><td class="c">${res === 'U' ? '<span class="pos b">+1 biz</span>' : res === 'O' ? '<span class="neg b">+1 rakip</span>' : ''}</td>
       <td class="c" style="white-space:nowrap">${editable ? `<button class="icon-btn ed" title="Düzenle" onclick="editEvent('${e.id}')">${I('edit')}</button>` : ''}${e.t !== 'start' ? `<button class="icon-btn" title="Sil" onclick="delEvent('${e.id}')">${I('trash')}</button>` : ''}</td></tr>`;
   }).join('');
   root.innerHTML = `
@@ -1702,7 +1885,7 @@ function renderLog(){
 function editEvent(id){
   const m = curMatch(); const e = m && m.events.find(x => x.id === id); if (!e) return;
   if (e.t === 'start'){ openLineup(e.set); return; }
-  ui.edit = e.t === 'act' ? {id, t:'act', pid:e.pid, sk:e.sk, ev:e.ev} : {id, t:'opp', kind:e.kind, ty:e.ty};
+  ui.edit = e.t === 'act' ? {id, t:'act', pid:e.pid, sk:e.sk, ev:e.ev, z1:e.z1 || 0, z2:e.z2 || 0} : {id, t:'opp', kind:e.kind, ty:e.ty, num:e.num ?? null};
   renderEdit();
 }
 function renderEdit(){
@@ -1710,11 +1893,13 @@ function renderEdit(){
   if (E.t === 'act'){
     body = `<div class="field">Oyuncu<select class="inp" onchange="ui.edit.pid=this.value">${[...m.players].sort(byNum).map(p => `<option value="${p.id}" ${p.id === E.pid ? 'selected' : ''}>#${esc(p.num)} ${esc(p.name)}</option>`).join('')}</select></div>
       <div class="lbl">Beceri</div><div class="skills">${SKILLS.map(s => `<button class="sk ${E.sk === s.k ? 'on' : ''}" onclick="ui.edit.sk='${s.k}';renderEdit()"><b>${s.k}</b><span>${s.tr}</span></button>`).join('')}</div>
-      <div class="lbl">Değerlendirme</div><div class="effs">${EFFECTS.map(e => `<button class="ef ${EF_CLASS[e]}" style="${E.ev === e ? 'outline:3px solid #0f172a;outline-offset:2px' : ''}" onclick="ui.edit.ev='${e}';renderEdit()"><b>${e}</b><span>${esc(EFFECT_LABELS[E.sk][e])}</span></button>`).join('')}</div>`;
+      <div class="lbl">Değerlendirme</div><div class="effs">${EFFECTS.map(e => `<button class="ef ${EF_CLASS[e]}" style="${E.ev === e ? 'outline:3px solid #0f172a;outline-offset:2px' : ''}" onclick="ui.edit.ev='${e}';renderEdit()"><b>${e}</b><span>${esc(EFFECT_LABELS[E.sk][e])}</span></button>`).join('')}</div>
+      ${(E.sk === 'S' || E.sk === 'A') ? `<div class="grid2" style="margin-top:10px">${[['z1', 'Start zone (bizim saha)'], ['z2', 'End zone (rakip saha)']].map(([k, l]) => `<div class="field">${l}<select class="inp" onchange="ui.edit.${k}=Number(this.value)"><option value="0">–</option>${range(1, 9).map(z => `<option value="${z}" ${E[k] === z ? 'selected' : ''}>${z}</option>`).join('')}</select></div>`).join('')}</div>` : ''}`;
   } else {
     const opts = E.kind === 'err' ? OPP_ERR : OPP_PT;
     body = `<div class="field">Tür<div class="seg"><button class="${E.kind === 'err' ? 'on' : ''}" onclick="ui.edit.kind='err';ui.edit.ty='F';renderEdit()">Rakip hatası (+1 biz)</button><button class="${E.kind === 'pt' ? 'on' : ''}" onclick="ui.edit.kind='pt';ui.edit.ty='A';renderEdit()">Rakip sayısı (+1 rakip)</button></div></div>
-      <div class="field" style="margin-top:10px">Ayrıntı<select class="inp" onchange="ui.edit.ty=this.value">${opts.map(([k, l]) => `<option value="${k}" ${E.ty === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+      <div class="field" style="margin-top:10px">Ayrıntı<select class="inp" onchange="ui.edit.ty=this.value">${opts.map(([k, l]) => `<option value="${k}" ${E.ty === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field" style="margin-top:10px">Rakip forma no (isteğe bağlı)<input class="inp" type="number" inputmode="numeric" min="0" max="99" value="${E.num ?? ''}" onchange="ui.edit.num=this.value===''?null:Number(this.value)"></div>`;
   }
   openModal(`<div class="modal-h"><h3>Kaydı Düzenle</h3><button class="icon-btn" onclick="closeModal()">${I('x')}</button></div>
     <div class="modal-b">${body}<div class="note">Kaydedince skor ve rotasyon yeniden hesaplanır.</div></div>
@@ -1722,8 +1907,16 @@ function renderEdit(){
 }
 function saveEdit(){
   const m = curMatch(), E = ui.edit; const e = m.events.find(x => x.id === E.id); if (!e) return closeModal();
-  if (E.t === 'act'){ e.pid = E.pid; e.sk = E.sk; e.ev = E.ev; } else { e.kind = E.kind; e.ty = E.ty; }
-  saveDb(); closeModal(); render(); toast('Kayıt güncellendi', 'ok');
+  const sn = takeSnap(m);
+  if (E.t === 'act'){
+    e.pid = E.pid; e.sk = E.sk; e.ev = E.ev;
+    for (const k of ['z1', 'z2']){ if (E[k] && (E.sk === 'S' || E.sk === 'A')) e[k] = E[k]; else delete e[k]; }
+  } else {
+    e.kind = E.kind; e.ty = E.ty;
+    if (Number.isInteger(E.num) && E.num >= 0 && E.num <= 99) e.num = E.num; else delete e.num;
+  }
+  pushSnap(sn, 'düzenleme · ' + plainDesc(m, e));
+  saveDb(); closeModal(); afterEdit(m, 'Kayıt güncellendi');
 }
 
 /* ---------------- Maçlar ---------------- */
@@ -1743,7 +1936,7 @@ function renderMatches(){
     <div class="card"><div class="tw"><table class="tbl"><thead><tr><th>Tarih</th><th>Takım</th><th>Rakip</th><th>Yer / Lig</th><th class="c">Sonuç</th><th>Setler</th><th>Durum</th><th></th></tr></thead>
       <tbody>${rows || `<tr><td colspan="8" class="empty">Henüz maç yok. <button class="link" onclick="openNewMatch()">Yeni maç başlat</button> veya <button class="link" onclick="loadDemo()">demo maç yükle</button>.</td></tr>`}</tbody></table></div></div>`;
 }
-function openMatch(id, view){ db.currentMatchId = id; const m = curMatch(); if (m) db.activeTeamId = m.teamId; saveDb(); ui.reportScope = 'all'; ui.playerPid = null; ui.seasonTeam = null; ui.seasonSel = null; applySuggestion(m, compute(m)); go(view || 'live'); }
+function openMatch(id, view){ db.currentMatchId = id; const m = curMatch(); if (m) db.activeTeamId = m.teamId; saveDb(); resetMatchUi(); applySuggestion(m, compute(m)); go(view || 'live'); }
 function delMatch(id){
   const m = db.matches.find(x => x.id === id); if (!m) return;
   ask(`<b>${esc(m.teamName)} – ${esc(m.opp)}</b> (${esc(fmtDate(m.date))}) maçı ve tüm istatistikleri kalıcı olarak silinsin mi?`, 'Sil', () => {
@@ -1781,7 +1974,7 @@ function createMatch(){
   if (team.players.length < 6) return toast('Takımda en az 6 oyuncu olmalı — önce kadroyu tamamla', 'warn');
   const m = newMatchObj(team, f);
   db.matches.push(m); db.currentMatchId = m.id; db.activeTeamId = team.id; saveDb();
-  closeModal(); ui.reportScope = 'all'; ui.playerPid = null; go('live'); openLineup(1);
+  closeModal(); resetMatchUi(); go('live'); openLineup(1);
 }
 function openMatchInfo(id){
   const m = db.matches.find(x => x.id === id); if (!m) return;
@@ -1915,9 +2108,10 @@ function renderSeason(){
   const sel = matches.filter(m => ui.seasonSel.has(m.id));
   const players = new Map(); const agg = new Map(); const mp = new Map(); const sp = new Map();
   let allActs = []; let allRallies = []; let wonU = 0, wonO = 0, setsU = 0, setsO = 0;
-  const mrows = [];
+  const mrows = []; const per = [];
   for (const m of sel){
     const C = compute(m);
+    per.push({m, C});
     for (const p of m.players) if (!players.has(p.id)) players.set(p.id, p);
     const inMatch = new Set();
     for (const s of Object.values(C.sets)) s.entered.forEach(pid => { inMatch.add(pid); sp.set(pid, (sp.get(pid) || 0) + 1); });
@@ -1956,6 +2150,8 @@ function renderSeason(){
       <div class="tbar" style="margin-top:0">Oyuncu toplamları<span>Seçili ${sel.length} maç</span></div>
       <div class="tw"><table class="tbl"><thead><tr><th rowspan="2" class="c">No</th><th rowspan="2" class="br">Oyuncu</th><th rowspan="2" class="c">Maç</th><th rowspan="2" class="c br">Set</th>${STAT_HEAD1}<th rowspan="2" class="c g1">Sayı /<br>set</th></tr><tr>${STAT_HEAD2}</tr></thead>
         <tbody>${prow}</tbody><tfoot><tr class="tot"><td colspan="4" class="br">Takım toplamı</td>${statCells(tst)}<td></td></tr></tfoot></table></div>
+      ${rotAdviceHtml(allRallies)}
+      ${devHtml(per, pids, ([...agg.entries()].sort((a, b) => b[1].length - a[1].length)[0] || [])[0])}
       <div class="tbar">Maç maç<span>Maça tıklayınca raporu açılır</span></div>
       <div class="tw"><table class="tbl"><thead><tr><th>Tarih</th><th>Rakip</th><th class="c">Sonuç</th><th>Setler</th><th class="c">Oyuncu sayısı</th><th class="c">Hatamız</th><th class="c">Rakip hatası</th><th class="c">Hücum V%</th><th class="c">Karş. Poz%</th><th class="c">SO%</th><th class="c">BP%</th></tr></thead><tbody>${mrows.join('')}</tbody></table></div>
     </div>`;
@@ -1967,6 +2163,239 @@ function exportSeasonCsv(){
   const rows = [[`${S.team ? S.team.name : ''} sezon raporu`, `${S.sel.length} maç`], [], ['No', 'Oyuncu', 'Pozisyon', 'Maç', 'Set', ...STAT_CSV_HEAD]];
   for (const {pid, p} of S.pids) rows.push([p.num, p.name, POS[p.pos] || '', S.mp.get(pid) || 0, S.sp.get(pid) || 0, ...statCsv(statOf(S.agg.get(pid) || []))]);
   download(`${slug(S.team ? S.team.name : 'takim')}_sezon.csv`, '﻿' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+
+/* ---------------- Hücum & yönler ---------------- */
+function zoneXY(z, opp){   // 300×600'lük sahada bölge merkezi; üst yarı rakip saha
+  const rows = opp ? OPP_ZONES : OUR_ZONES;
+  for (let r = 0; r < 3; r++){ const c = rows[r].indexOf(z); if (c >= 0) return {x:50 + c * 100, y:(opp ? 0 : 300) + 50 + r * 100}; }
+  return null;
+}
+function distTable(rows, pls, head){
+  const cell = (list, tot, shade) => {
+    if (!list.length) return `<td class="c">${DOT}</td>`;
+    const k = list.filter(x => x.info.res === 'U').length; const share = tot ? list.length / tot : 0;
+    return `<td class="c" ${shade ? `style="background:rgba(37,99,235,${(share * 0.5).toFixed(2)})"` : ''} title="${list.length} hücum · ${k} sayı${shade ? ' · satırdaki payı %' + Math.round(share * 100) : ''}"><b>${list.length}</b> <span class="sm">· ${k} (${pct(k, list.length)}%)</span></td>`;
+  };
+  const body = rows.map(r => `<tr class="${r.tot ? 'tot' : ''}"><td class="b br">${r.label}</td>${pls.map(p => cell(r.acts.filter(x => x.e.pid === p.id), r.acts.length, !r.tot)).join('')}${cell(r.acts, 0, false)}</tr>`).join('');
+  return `<div class="tw"><table class="tbl"><thead><tr><th class="br">${head}</th>${pls.map(p => `<th class="c">#${esc(p.num)} ${esc(shortName(p.name))}</th>`).join('')}<th class="c g1">Toplam</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function dirCourtHtml(acts, total){
+  const cls = x => x.info.res === 'U' ? 'k' : x.info.res === 'O' ? 'e' : 'n';
+  const COL = {k:'#15803d', e:'#c62828', n:'#64748b'}, OFF = {k:-12, n:0, e:12}, LAB = {k:'sayı', e:'hata', n:'oyunda'};
+  const withDir = acts.filter(x => x.e.z1 || x.e.z2);
+  if (!withDir.length) return `<div class="note">Bu filtrede top yönü kaydı yok. Canlı Maç ekranında <b>Ball direction panel</b>'i aç; Serve veya Attack kaydettikten sonra başlangıç ve bitiş bölgesine dokun. (Eski kayıtlara Aksiyon Listesi'ndeki düzenle simgesiyle yön eklenebilir.)</div>`;
+  const endC = {}, startC = {}, arr = {};
+  const bump = (o, z, c) => { const q = o[z] = o[z] || {t:0, k:0, e:0}; q.t++; if (c === 'k') q.k++; else if (c === 'e') q.e++; };
+  for (const x of withDir){
+    const c = cls(x);
+    if (x.e.z2) bump(endC, x.e.z2, c);
+    if (x.e.z1) bump(startC, x.e.z1, c);
+    if (x.e.z1 && x.e.z2){ const key = x.e.z1 + '-' + x.e.z2 + '-' + c; arr[key] = (arr[key] || 0) + 1; }
+  }
+  const mxOf = o => Math.max(1, ...Object.values(o).map(q => q.t)); const maxArr = Math.max(1, ...Object.values(arr));
+  // bg = renkli kutular (okların altında), tx = sayılar (okların üstünde, beyaz konturlu)
+  const cells = (rows, opp, data, tx) => { const mx = mxOf(data); return rows.map((r, ri) => r.map((z, ci) => {
+    const q = data[z]; const x0 = ci * 100, y0 = (opp ? 0 : 300) + ri * 100;
+    if (tx) return `<g paint-order="stroke" stroke="#fff" stroke-width="3" stroke-linejoin="round"><text x="${x0 + 6}" y="${y0 + 15}" font-size="11" fill="#64748b">${z}</text>
+      ${q ? `<text x="${x0 + 94}" y="${y0 + 18}" text-anchor="end" font-size="15" font-weight="700" fill="#0f172a">${q.t}</text><text x="${x0 + 94}" y="${y0 + 32}" text-anchor="end" font-size="10.5" fill="#334155">${pct(q.k, q.t)}%</text>` : ''}</g>`;
+    return `<rect x="${x0}" y="${y0}" width="100" height="100" fill="${q ? `rgba(37,99,235,${(0.08 + 0.42 * q.t / mx).toFixed(2)})` : '#f8fafc'}" stroke="#cbd5e1"><title>${opp ? 'Bitiş' : 'Başlangıç'} bölgesi ${z}: ${q ? `${q.t} top · ${q.k} sayı · ${q.e} hata` : 'kayıt yok'}</title></rect>`;
+  }).join('')).join(''); };
+  const lines = Object.entries(arr).sort((a, b) => a[1] - b[1]).map(([key, n]) => {
+    const [z1, z2, c] = key.split('-'); const a = zoneXY(Number(z1), false), b = zoneXY(Number(z2), true); if (!a || !b) return '';
+    return `<line x1="${a.x + OFF[c]}" y1="${a.y}" x2="${b.x + OFF[c]}" y2="${b.y + 14}" stroke="${COL[c]}" stroke-width="${(1.5 + 4.5 * n / maxArr).toFixed(1)}" stroke-linecap="round" opacity=".7" marker-end="url(#ah-${c})"><title>${z1} → ${z2}: ${n} top (${LAB[c]})</title></line>`;
+  }).join('');
+  const ztable = (title, data) => { const zs = Object.keys(data).map(Number).sort((a, b) => data[b].t - data[a].t);
+    return `<div class="sub-h">${title}</div><div class="tw"><table class="tbl"><thead><tr><th class="c">Zone</th><th class="c">Tot</th><th class="c">Pts</th><th class="c" title="Rakibe sayı veren (hata / blok)">Err</th><th class="c">Pts%</th></tr></thead><tbody>${zs.map(z => `<tr><td class="c b">${z}</td><td class="c">${data[z].t}</td><td class="c b">${dv(data[z].k)}</td><td class="c bad-t">${dv(data[z].e)}</td><td class="c">${pct(data[z].k, data[z].t)}%</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Kayıt yok</td></tr>'}</tbody></table></div>`; };
+  return `<div class="dirview">
+    <div><div class="chart-legend"><span><i style="background:${COL.k}"></i>Sayı</span><span><i style="background:${COL.e}"></i>Hata / blok</span><span><i style="background:${COL.n}"></i>Oyunda kaldı</span></div>
+      <svg viewBox="-8 -24 316 648" width="100%" style="max-width:340px;display:block" role="img" aria-label="Top yönleri sahası">
+        <defs>${Object.entries(COL).map(([c, col]) => `<marker id="ah-${c}" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 Z" fill="${col}"/></marker>`).join('')}</defs>
+        <text x="150" y="-8" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">RAKİP SAHA · bitiş bölgesi</text>
+        ${cells(OPP_ZONES, true, endC, false)}${cells(OUR_ZONES, false, startC, false)}
+        <line x1="-6" x2="306" y1="300" y2="300" stroke="#0f172a" stroke-width="5"/>
+        <text x="150" y="618" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b">BİZİM SAHA · başlangıç bölgesi</text>
+        ${lines}${cells(OPP_ZONES, true, endC, true)}${cells(OUR_ZONES, false, startC, true)}
+      </svg>
+      <div class="muted sm">Yön girilen: <b>${withDir.length}</b> / ${total} · kutularda adet ve sayı% · çizgi kalınlığı = adet</div></div>
+    <div>${ztable('Başlangıç bölgesine göre (bizim saha)', startC)}${ztable('Bitiş bölgesine göre (rakip saha)', endC)}</div>
+  </div>`;
+}
+function renderDirs(){
+  const root = $('#content'); const m = curMatch();
+  if (!m){ root.innerHTML = emptyState('Hücum ve yön analizi için önce bir maç aç veya başlat.'); return; }
+  const C = compute(m); const sets = Object.keys(C.sets).map(Number).sort((a, b) => a - b);
+  if (!sets.length){ root.innerHTML = emptyState('Bu maçta henüz set başlamadı.', `<button class="btn pri" onclick="go('live')">${I('ball')} Canlı Maç</button>`); return; }
+  if (ui.dirScope !== 'all' && !C.sets[ui.dirScope]) ui.dirScope = 'all';
+  const sk = ui.dirSk === 'S' ? 'S' : 'A';
+  const allSk = scopeData(C, ui.dirScope).acts.filter(x => x.e.sk === sk);
+  const cnt = {}; for (const x of allSk) cnt[x.e.pid] = (cnt[x.e.pid] || 0) + 1;
+  const pls = m.players.filter(p => cnt[p.id]).sort((a, b) => cnt[b.id] - cnt[a.id] || byNum(a, b));
+  if (ui.dirPid !== 'all' && !cnt[ui.dirPid]) ui.dirPid = 'all';
+  const acts = allSk.filter(x => ui.dirPid === 'all' || x.e.pid === ui.dirPid);
+  const seg = (k, l) => `<button class="${ui.dirScope === k ? 'on' : ''}" onclick="ui.dirScope=${typeof k === 'number' ? k : `'${k}'`};renderDirs()">${l}</button>`;
+  let dist = '';
+  if (sk === 'A' && allSk.length){
+    const g = attackSplit(allSk);
+    const rotRows = ROT_ORDER.map(r => ({label:'P' + r, acts:allSk.filter(x => x.info.rot === r)})); rotRows.push({label:'Toplam', acts:allSk, tot:true});
+    const ctxRows = [{label:'After positive reception (#+)', acts:g.good}, {label:'After negative reception (!-/)', acts:g.bad}, {label:'Transition (dig / freeball)', acts:g.cnt}, {label:'Other', acts:g.oth}];
+    dist = `<div class="tbar" style="margin-top:0">Pas dağılımı · rotasyon × hücumcu<span>Hücre: hücum adedi · sayı (sayı%) — koyu mavi = o rotasyonda daha çok top</span></div>${distTable(rotRows, pls, 'Rot.')}
+      <div class="tbar">Pas dağılımı · duruma göre<span>Karşılama kalitesine ve kontra ataklara göre kime oynandı</span></div>${distTable(ctxRows, pls, 'Durum')}`;
+  }
+  root.innerHTML = `
+    <div class="toolbar no-print"><b style="font-size:16px">Hücum &amp; Yönler</b>
+      <div class="seg"><button class="${sk === 'A' ? 'on' : ''}" onclick="ui.dirSk='A';renderDirs()">Attack</button><button class="${sk === 'S' ? 'on' : ''}" onclick="ui.dirSk='S';renderDirs()">Serve</button></div>
+      <div class="seg">${seg('all', 'Tüm maç')}${sets.map(n => seg(n, n + '. Set')).join('')}</div>
+      <span class="grow"></span><button class="btn pri" onclick="window.print()">${I('print')} Yazdır</button></div>
+    <div class="sheet">${dist}
+      <div class="tbar" ${dist ? '' : 'style="margin-top:0"'}>${sk === 'A' ? 'Hücum' : 'Servis'} yönleri<span>${esc(m.teamName)} – ${esc(m.opp)}</span></div>
+      <div class="toolbar no-print" style="margin:8px 0"><select class="inp sm" onchange="ui.dirPid=this.value;renderDirs()"><option value="all">Tüm oyuncular</option>${pls.map(p => `<option value="${p.id}" ${ui.dirPid === p.id ? 'selected' : ''}>#${esc(p.num)} ${esc(p.name)} (${cnt[p.id]})</option>`).join('')}</select></div>
+      ${allSk.length ? dirCourtHtml(acts, acts.length) : `<div class="empty">Bu kapsamda ${sk === 'A' ? 'hücum' : 'servis'} kaydı yok.</div>`}
+    </div>`;
+}
+
+/* ---------------- Skor akışı, rotasyon önerisi, oyuncu gelişimi ---------------- */
+function flowChart(C, s){
+  const rl = C.rallies.filter(r => r.set === s.n);
+  if (!rl.length) return `<div class="flowc"><div class="flowh"><b>${s.n}. Set</b></div><div class="muted sm">Kayıt yok</div></div>`;
+  const diffs = [0]; let d = 0, runU = 0, runO = 0, cu = 0, co = 0;
+  for (const r of rl){ if (r.winner === 'U'){ d++; cu++; co = 0; } else { d--; co++; cu = 0; } runU = Math.max(runU, cu); runO = Math.max(runO, co); diffs.push(d); }
+  const mx = Math.max(3, ...diffs.map(Math.abs));
+  const W = 380, H = 170, pl = 28, pr = 10, pt = 12, pb = 22, iw = W - pl - pr, ih = H - pt - pb;
+  const x = i => pl + i / rl.length * iw, y = v => pt + ih / 2 - v / mx * (ih / 2);
+  const line = diffs.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
+  const area = `${line} L${x(rl.length).toFixed(1)},${y(0)} L${x(0)},${y(0)} Z`;
+  const step = mx <= 4 ? 1 : mx <= 9 ? 2 : 5; let grid = '';
+  for (let v = -Math.floor(mx / step) * step; v <= mx; v += step) grid += `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="${v ? '#eef2f6' : '#94a3b8'}"/><text x="${pl - 5}" y="${y(v) + 3.5}" text-anchor="end" font-size="10" fill="#64748b">${v > 0 ? '+' + v : v}</text>`;
+  const by = H - pb;
+  const marks = s.marks.map(k => { const xi = x(Math.min(k.at, rl.length)).toFixed(1); return k.k === 'to'
+    ? `<path d="M${xi - 4.5},${by + 11} L${+xi + 4.5},${by + 11} L${xi},${by + 3} Z" fill="${k.team === 'U' ? 'var(--s-a)' : 'var(--s-b)'}"><title>Mola (${k.team === 'U' ? 'biz' : 'rakip'}) · ${k.at}. sayıdan sonra</title></path>`
+    : `<rect x="${xi - 3}" y="${by + 4}" width="6" height="6" transform="rotate(45 ${xi} ${by + 7})" fill="#64748b"><title>Oyuncu değişikliği · ${k.at}. sayıdan sonra</title></rect>`; }).join('');
+  const hover = rl.map((r, i) => `<rect x="${x(i).toFixed(1)}" y="${pt}" width="${(iw / rl.length).toFixed(1)}" height="${ih}" fill="transparent"><title>${r.us}-${r.them} · sayı: ${r.winner === 'U' ? 'biz' : 'rakip'} · P${r.rot}</title></rect>`).join('');
+  return `<div class="flowc"><div class="flowh"><b>${s.n}. Set</b> <span class="muted">${s.us}-${s.them}</span><span class="grow"></span><span class="sm muted">En uzun seri: biz <b>${runU}</b> · rakip <b>${runO}</b></span></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block" role="img" aria-label="${s.n}. set skor akışı">
+      <defs><clipPath id="fc${s.n}a"><rect x="0" y="0" width="${W}" height="${y(0)}"/></clipPath><clipPath id="fc${s.n}b"><rect x="0" y="${y(0)}" width="${W}" height="${H}"/></clipPath></defs>
+      ${grid}<path d="${area}" fill="var(--s-a)" opacity=".2" clip-path="url(#fc${s.n}a)"/><path d="${area}" fill="var(--s-b)" opacity=".22" clip-path="url(#fc${s.n}b)"/>
+      <path d="${line}" fill="none" stroke="#0f2747" stroke-width="2" stroke-linejoin="round"/>${marks}${hover}
+    </svg></div>`;
+}
+function rotAdviceHtml(rallies){
+  const rs = rallyStats(rallies); const eff = {}; let tot = 0;
+  const rows = ROT_ORDER.map(r => {
+    const o = rs.rot[r] || {so:{t:0, w:0}, bp:{t:0, w:0}, w:0, l:0}; const n = o.w + o.l; tot += n; eff[r] = n ? (o.w - o.l) / n : 0;
+    const per10 = n ? eff[r] * 10 : null;
+    return `<tr><td class="c b">P${r}</td><td class="c">${dv(n)}</td><td class="c">${pv(pct(o.so.w, o.so.t))}</td><td class="c">${pv(pct(o.bp.w, o.bp.t))}</td><td class="c b ${o.w - o.l > 0 ? 'pos' : o.w - o.l < 0 ? 'neg' : ''}">${pmv(o.w - o.l)}</td><td class="c b">${per10 === null ? DOT : (per10 > 0 ? '+' : '') + per10.toFixed(1)}</td></tr>`;
+  }).join('');
+  // Sete başlanan rotasyon en çok, ondan bir önceki en az oynanır: ağırlıklar buna göre azalır.
+  const WGT = [1, .96, .92, .88, .84, .8]; let best = null;
+  for (let i = 0; i < 6; i++){ let sc = 0; for (let j = 0; j < 6; j++) sc += eff[ROT_ORDER[(i + j) % 6]] * WGT[j]; if (!best || sc > best.sc + 1e-9) best = {rot:ROT_ORDER[i], sc}; }
+  const played = ROT_ORDER.filter(r => rs.rot[r]).sort((a, b) => eff[b] - eff[a]);
+  const txt = tot < 30 || played.length < 3 ? 'Öneri için henüz yeterli veri yok (en az birkaç set gerekli).'
+    : `En verimli rotasyon <b>P${played[0]}</b>, en zayıf <b>P${played[played.length - 1]}</b>. Önerilen başlangıç rotasyonu: <span class="rotb">P${best.rot}</span>${tot < 400 ? ` <span class="muted">(az veri: ${tot} rally — fikir verir, kesin değildir)</span>` : ''}`;
+  return `<div class="tbar">Rotasyon verimi ve başlangıç önerisi<span>Seçili maçlar · P1 = pasör 1. bölgede</span></div>
+    <div class="grid2" style="margin-top:8px;align-items:start"><div class="tw"><table class="tbl"><thead><tr><th class="c">Rot.</th><th class="c">Rally</th><th class="c">SO%</th><th class="c">BP%</th><th class="c">+/−</th><th class="c" title="Her 10 rallide kazanılan − kaybedilen">10 rallide</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="note" style="margin-top:0">${txt}<br><span class="muted">Nasıl hesaplanır: sete başlanan rotasyon en çok, ondan bir önceki en az oynanır. Öneri, verimli rotasyonların daha çok, zayıf rotasyonun daha az oynanacağı başlangıcı seçer. Rakibe ve ilk servisin kimde olduğuna göre değişebilir; karar yine senin.</span></div></div>`;
+}
+const DEV = {pts:['Points (Tot)', st => st.pts, ''], err:['Errors', st => st.err, ''], wl:['W-L', st => st.pts - st.err, ''],
+             aeff:['Attack Eff%', aEff, '%'], akill:['Attack Pts%', aKill, '%'], rpos:['Reception Pos%', rPos, '%']};
+function devHtml(per, pids, defPid){
+  if (!pids.length || !per.length) return '';
+  if (!pids.some(x => x.pid === ui.devPid)) ui.devPid = pids.some(x => x.pid === defPid) ? defPid : pids[0].pid;
+  if (ui.devPid2 && !pids.some(x => x.pid === ui.devPid2)) ui.devPid2 = '';
+  const met = DEV[ui.devMetric] || DEV.pts;
+  const ser = pid => per.map(({C}) => Object.values(C.sets).some(s => s.entered.has(pid)) ? met[1](statOf(C.acts.filter(x => x.e.pid === pid))) : null);
+  const nm = pid => { const x = pids.find(x => x.pid === pid); return x ? `#${esc(x.p.num)} ${esc(shortName(x.p.name))}` : '?'; };
+  const series = [{pid:ui.devPid, color:'var(--s-a)', v:ser(ui.devPid)}];
+  if (ui.devPid2 && ui.devPid2 !== ui.devPid) series.push({pid:ui.devPid2, color:'var(--s-b)', v:ser(ui.devPid2)});
+  const all = series.flatMap(s => s.v).filter(v => v !== null);
+  const lo = Math.min(0, ...all), hi = Math.max(lo + 1, ...all);
+  const n = per.length, W = 680, H = 250, pl = 40, pr = 18, pt = 14, pb = 46, iw = W - pl - pr, ih = H - pt - pb;
+  const x = i => n > 1 ? pl + i / (n - 1) * iw : pl + iw / 2, y = v => pt + ih - (v - lo) / (hi - lo) * ih;
+  let g = '';
+  for (let k = 0; k <= 4; k++){ const v = lo + (hi - lo) * k / 4; g += `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="${Math.abs(v) < 1e-9 ? '#94a3b8' : '#e2e8f0'}"/><text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10.5" fill="#64748b">${Math.round(v)}${met[2]}</text>`; }
+  const every = Math.max(1, Math.ceil(n / 9));
+  per.forEach(({m}, i) => {
+    if (i % every) return; const dt = String(m.date || '').split('-');
+    g += `<text x="${x(i)}" y="${H - pb + 16}" text-anchor="middle" font-size="10.5" fill="#0f172a">${dt.length === 3 ? esc(dt[2] + '.' + dt[1]) : ''}</text><text x="${x(i)}" y="${H - pb + 30}" text-anchor="middle" font-size="10" fill="#64748b">${esc(String(m.opp).slice(0, 11))}</text>`;
+  });
+  for (const s of series){
+    let d = '', pen = false;
+    s.v.forEach((v, i) => { if (v === null){ pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1) + ' '; pen = true; });
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    s.v.forEach((v, i) => { if (v !== null) g += `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="4.5" fill="${s.color}" stroke="#fff" stroke-width="2"><title>${nm(s.pid)} · ${esc(per[i].m.opp)} (${esc(fmtDate(per[i].m.date))}): ${v}${met[2]}</title></circle>`; });
+  }
+  const opts = sel => pids.map(x => `<option value="${x.pid}" ${x.pid === sel ? 'selected' : ''}>#${esc(x.p.num)} ${esc(x.p.name)}</option>`).join('');
+  return `<div class="tbar">Oyuncu gelişimi<span>Maç maç · iki oyuncu karşılaştırılabilir · oynamadığı maçlar boş geçilir</span></div>
+    <div class="toolbar no-print" style="margin:8px 0"><select class="inp sm" onchange="ui.devPid=this.value;renderSeason()">${opts(ui.devPid)}</select>
+      <select class="inp sm" onchange="ui.devPid2=this.value;renderSeason()"><option value="">Karşılaştır: yok</option>${opts(ui.devPid2)}</select>
+      <div class="seg">${Object.entries(DEV).map(([k, v]) => `<button class="${ui.devMetric === k ? 'on' : ''}" onclick="ui.devMetric='${k}';renderSeason()">${v[0]}</button>`).join('')}</div></div>
+    <div class="chart-legend">${series.map(s => `<span><i style="background:${s.color}"></i>${nm(s.pid)} · ${met[0]}</span>`).join('')}</div>
+    ${n < 2 ? '<div class="muted sm">Gelişim çizgisi için en az iki maç gerekli; şimdilik tek maçın değeri gösteriliyor.</div>' : ''}
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block" role="img" aria-label="Oyuncu gelişim grafiği">${g}</svg>`;
+}
+
+/* ---------------- Antrenman modu ---------------- */
+function renderDrill(){
+  const root = $('#content'); const g = db.drills.find(x => x.id === ui.drillId);
+  if (!g){
+    ui.drillId = null;
+    const rows = [...db.drills].sort((a, b) => (b.created || 0) - (a.created || 0)).map(d => `<tr><td>${esc(fmtDate(d.date))}</td><td class="b">${esc(d.name)}</td><td>${esc(d.teamName)}</td><td class="c">${d.acts.length}</td>
+      <td style="white-space:nowrap"><button class="btn sm pri" onclick="openDrill('${d.id}')">${I('play')} Aç</button> <button class="icon-btn" title="Sil" onclick="delDrill('${d.id}')">${I('trash')}</button></td></tr>`).join('');
+    root.innerHTML = `<div class="toolbar"><b style="font-size:16px">Antrenman</b><span class="muted">${db.drills.length} kayıt</span><span class="grow"></span><button class="btn pri" onclick="newDrill()">${I('plus')} Yeni Antrenman</button></div>
+      <div class="card"><div class="tw"><table class="tbl"><thead><tr><th>Tarih</th><th>Ad</th><th>Takım</th><th class="c">Tekrar</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5" class="empty">Henüz antrenman kaydı yok.</td></tr>'}</tbody></table></div>
+        <div class="note">Antrenman modu maç açmadan sayaç tutar: beceriyi seç (ör. Serve), oyuncuya dokun, sonucu işaretle. Skor ve rotasyon yoktur; her oyuncunun tekrar sayısı ve yüzdeleri çıkar. Kadro, aktif takımdan alınır.</div></div>`;
+    return;
+  }
+  const sk = SK[ui.drillSk] ? ui.drillSk : 'S';
+  const pl = [...g.players].sort(byNum);
+  if (ui.drillPid && !pl.some(p => p.id === ui.drillPid)) ui.drillPid = null;
+  const acts = g.acts.filter(a => a.sk === sk);
+  const cnt = pid => { const o = {t:0}; for (const e of EFFECTS) o[e] = 0; for (const a of acts) if (!pid || a.pid === pid){ o.t++; o[a.ev]++; } return o; };
+  const row = (lead, o, cls) => `<tr class="${cls}">${lead}<td class="c b">${dv(o.t)}</td>${EFFECTS.map(e => `<td class="c">${dv(o[e])}</td>`).join('')}<td class="c b">${pv(pct(o['#'] + o['+'], o.t))}</td><td class="c bad-t">${pv(pct(o['='], o.t))}</td></tr>`;
+  const rows = pl.map(p => ({p, o:cnt(p.id)})).filter(x => x.o.t).map(x => row(`<td class="c b">${esc(x.p.num)}</td><td class="br">${esc(x.p.name)}</td>`, x.o, '')).join('');
+  const sel = ui.drillPid && pl.find(p => p.id === ui.drillPid);
+  const last = g.acts[g.acts.length - 1]; const lastP = last && pl.find(p => p.id === last.pid);
+  const other = SKILLS.map(s => [s, g.acts.filter(a => a.sk === s.k).length]).filter(x => x[1]).map(([s, n]) => `${s.tr} ${n}`).join(' · ');
+  root.innerHTML = `
+    <div class="toolbar"><button class="btn" onclick="ui.drillId=null;renderDrill()">← Liste</button>
+      <input class="inp" value="${esc(g.name)}" style="font-weight:700;min-width:160px" onchange="renameDrill(this.value)" title="Antrenman adı">
+      <span class="muted">${esc(fmtDate(g.date))} · ${esc(g.teamName)} · ${g.acts.length} tekrar</span><span class="grow"></span>
+      <button class="btn" onclick="drillUndo()">${I('undo')} Geri Al</button></div>
+    <div class="drill" lang="en">
+      <section class="card"><div class="card-h"><h3>Drill entry</h3><span class="muted sm">${last && lastP ? `Last: #${esc(lastP.num)} ${esc(shortName(lastP.name))} · ${SK[last.sk].tr} ${esc(last.ev)}` : 'No entries yet'}</span></div>
+        <div class="lbl" style="margin-top:0">Skill</div><div class="skills">${SKILLS.map(s => `<button class="sk ${sk === s.k ? 'on' : ''}" onclick="ui.drillSk='${s.k}';renderDrill()"><b>${s.k}</b><span>${s.tr}</span></button>`).join('')}</div>
+        <div class="lbl">Player</div><div class="ln-list" style="max-height:none">${pl.map(p => { const o = cnt(p.id); return `<button class="pick ${ui.drillPid === p.id ? 'on' : ''}" onclick="ui.drillPid='${p.id}';renderDrill()"><b>${esc(p.num)}</b><span>${esc(p.name)}<small>${o.t ? `${o.t} · pos ${pct(o['#'] + o['+'], o.t)}%` : '–'}</small></span></button>`; }).join('')}</div>
+        <div class="lbl">Evaluation <span class="muted">· ${SK[sk].tr}${sel ? ` · #${esc(sel.num)} ${esc(sel.name)}` : ' · pick a player'}</span></div>
+        <div class="effs">${EFFECTS.map(e => `<button class="ef ${EF_CLASS[e]}" ${sel ? '' : 'disabled'} onclick="drillAct('${e}')"><b>${e}</b><span>${esc(EFFECT_LABELS[sk][e])}</span></button>`).join('')}</div></section>
+      <section class="card"><div class="card-h"><h3>${SK[sk].tr} · results</h3><span class="muted sm">${other}</span></div>
+        <div class="tw"><table class="tbl"><thead><tr><th class="c">No</th><th class="br">Player</th><th class="c">Tot</th>${EFFECTS.map(e => `<th class="c"><span class="evc ${EF_CLASS[e]}">${e}</span></th>`).join('')}<th class="c" title="(# + +) / Tot">Pos%</th><th class="c" title="= / Tot">Err%</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="11" class="empty">No entries for this skill yet.</td></tr>'}</tbody>
+          <tfoot>${row('<td colspan="2" class="br">Team</td>', cnt(null), 'tot')}</tfoot></table></div></section>
+    </div>`;
+}
+function openDrill(id){ ui.drillId = id; ui.drillPid = null; renderDrill(); }
+function newDrill(){
+  const t = activeTeam();
+  if (!t || !t.players.length){ toast('Önce takımını ve oyuncularını oluştur', 'warn'); return go('teams'); }
+  const g = {id:uid(), teamId:t.id, teamName:t.name, date:todayIso(), name:'Antrenman', created:Date.now(), players:clone(t.players), acts:[]};
+  db.drills.push(g); ui.drillSk = 'S'; saveDb(); openDrill(g.id);
+}
+function renameDrill(v){ const g = db.drills.find(x => x.id === ui.drillId); v = v.trim(); if (g && v){ g.name = v; saveDb(); } }
+function drillAct(ev){
+  const g = db.drills.find(x => x.id === ui.drillId); if (!g) return;
+  if (!ui.drillPid) return toast('Önce oyuncu seç', 'warn');
+  if (!tapGuard()) return;
+  g.acts.push({pid:ui.drillPid, sk:SK[ui.drillSk] ? ui.drillSk : 'S', ev, ts:Date.now()}); saveDb(); renderDrill();
+}
+function drillUndo(){
+  const g = db.drills.find(x => x.id === ui.drillId);
+  if (!g || !g.acts.length) return toast('Geri alınacak kayıt yok', 'warn');
+  g.acts.pop(); saveDb(); renderDrill(); toast('Son kayıt geri alındı');
+}
+function delDrill(id){
+  const g = db.drills.find(x => x.id === id); if (!g) return;
+  ask(`<b>${esc(g.name)}</b> (${esc(fmtDate(g.date))}) antrenman kaydı silinsin mi?`, 'Sil', () => { db.drills = db.drills.filter(x => x.id !== id); saveDb(); renderDrill(); toast('Antrenman silindi'); });
 }
 
 /* ---------------- Ayarlar ---------------- */
@@ -1983,10 +2412,13 @@ function renderSettings(){
         <tbody>${SKILLS.map(s => `<tr><td class="b">${s.tr} (${s.k})</td>${EFFECTS.map(e => `<td class="c"><div class="muted" style="font-size:10.5px;margin-bottom:2px">${esc(EFFECT_LABELS[s.k][e])}</div>${opt(s.k, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
       <div class="card"><div class="card-h"><h3>Giriş</h3></div>
         <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" ${db.settings.suggest ? 'checked' : ''} onchange="db.settings.suggest=this.checked;saveDb()"> <span><b>Akıllı öneri</b><br><span class="muted sm">Rally başında servisçiyi + Servis'i (veya Karşılama'yı), karşılama/savunma sonrası Hücum'u otomatik seçer.</span></span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:10px"><input type="checkbox" ${db.settings.autoLibero ? 'checked' : ''} onchange="db.settings.autoLibero=this.checked;saveDb()"> <span><b>Libero otomatik</b><br><span class="muted sm">Arka hattaki orta oyuncunun (Middle) yerine sahada 1. liberoyu gösterir; orta oyuncu servis atarken sahada kalır. Değişiklik hakkından sayılmaz.</span></span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;margin-top:10px"><input type="checkbox" ${db.settings.dirOn ? 'checked' : ''} onchange="db.settings.dirOn=this.checked;saveDb()"> <span><b>Top yönü paneli</b><br><span class="muted sm">Canlı Maç'ta Serve / Attack kaydından sonra başlangıç ve bitiş bölgesini işaretleme paneli. İsteğe bağlıdır, girişi yavaşlatmaz.</span></span></label>
         <div class="sub-h">Hızlı kod</div>
         <div class="sm" style="line-height:1.7">Biçim: <code>numara + beceri + değerlendirme</code>, boşlukla birden fazla kod.<br>
           Skill: <b>S</b> Serve · <b>R</b> Reception · <b>A</b> Attack · <b>B</b> Block · <b>D</b> Dig · <b>E</b> Set · <b>F</b> Freeball<br>
           Evaluation: <b>#</b> <b>+</b> <b>!</b> <b>-</b> <b>/</b> <b>=</b> · <code>oe</code> = opponent error · <code>op</code> = opponent point<br>
+          Rakip için tür ve forma no eklenebilir: <code>oes</code> serve error · <code>oea</code> attack error · <code>opa12</code> 12 numaranın attack sayısı · <code>opb7</code> 7 numaranın blok sayısı<br>
           Örnek: <code>5R+ 9A#</code> → 5 numara positive reception, 9 numara attack kill.</div></div>
       <div class="card"><div class="card-h"><h3>Veri & yedek</h3></div>
         <p class="muted sm" style="margin-top:0">Tüm veriler bu tarayıcının hafızasında durur. Tarayıcı verilerini temizlersen kaybolur — düzenli yedek indir.</p>
@@ -2006,18 +2438,40 @@ function setFlow(sk, e, v){ db.settings.flow[sk][e] = v; saveDb(); renderSetting
 function resetFlow(){ db.settings.flow = defaultFlow(); saveDb(); renderSettings(); toast('Varsayılan kurallar yüklendi', 'ok'); }
 function applyFlowToMatch(){
   const m = curMatch(); if (!m) return;
-  ask('Bu sayı kuralları açık maça uygulansın mı? Skor ve istatistikler yeni kurallarla yeniden hesaplanır.', 'Uygula', () => { m.flow = clone(db.settings.flow); saveDb(); render(); toast('Kurallar maça uygulandı', 'ok'); }, false);
+  ask('Bu sayı kuralları açık maça uygulansın mı? Skor ve istatistikler yeni kurallarla yeniden hesaplanır.', 'Uygula', () => { const sn = takeSnap(m); m.flow = clone(db.settings.flow); pushSnap(sn, 'kural değişikliği'); saveDb(); render(); toast('Kurallar maça uygulandı', 'ok'); }, false);
 }
 function exportAll(){ download(`voleystat_yedek_${todayIso()}.json`, JSON.stringify(Object.assign({type:'voleystat-backup'}, db)), 'application/json'); if (!IS_IOS) toast('Yedek indirildi', 'ok'); }
 function exportMatch(id){
   const m = db.matches.find(x => x.id === id); if (!m) return;
   download(`${slug(m.teamName)}_${slug(m.opp)}_${m.date || ''}.json`, JSON.stringify({type:'voleystat-match', match:m, team:db.teams.find(t => t.id === m.teamId) || null}), 'application/json');
 }
+// İçe aktarılan dosyadaki kimlikler HTML'e ham basıldığı için yalnızca beklenen biçimdekiler kabul edilir.
+function idsOk(d){
+  const ok = v => v == null || /^[A-Za-z0-9_-]{1,40}$/.test(String(v));
+  const pl = a => (a || []).every(p => p && ok(p.id) && typeof p.num === 'number');
+  try {
+    for (const t of d.teams || []) if (!ok(t.id) || !pl(t.players)) return false;
+    for (const m of d.matches || []){
+      if (!ok(m.id) || !ok(m.teamId) || !pl(m.players)) return false;
+      for (const e of m.events || []){
+        if (!ok(e.id) || !ok(e.pid) || !ok(e.in) || !ok(e.out) || !ok(e.setter)) return false;
+        if (e.set != null && !Number.isInteger(e.set)) return false;
+        if (e.t === 'act' && (!SK[e.sk] || !EFFECTS.includes(e.ev))) return false;
+        if (e.zones && !Object.values(e.zones).every(ok)) return false;
+        if (e.libs && !e.libs.every(ok)) return false;
+      }
+    }
+    for (const g of d.drills || []) if (!ok(g.id) || !ok(g.teamId) || !pl(g.players) || !(g.acts || []).every(a => ok(a.pid) && SK[a.sk] && EFFECTS.includes(a.ev))) return false;
+  } catch (e){ return false; }
+  return true;
+}
 function importFile(inp){
   const file = inp.files && inp.files[0]; inp.value = ''; if (!file) return;
   const rd = new FileReader();
   rd.onload = () => {
     let data; try { data = JSON.parse(rd.result); } catch (e){ return toast('Dosya okunamadı (geçerli bir yedek değil)', 'bad'); }
+    const chk = data && data.type === 'voleystat-match' ? {teams:data.team ? [data.team] : [], matches:data.match ? [data.match] : []} : data;
+    if (chk && typeof chk === 'object' && !idsOk(chk)) return toast('Dosyada beklenmeyen veriler var; güvenlik nedeniyle yüklenmedi', 'bad');
     if (data && data.type === 'voleystat-match' && data.match){
       const m = data.match; if (db.matches.some(x => x.id === m.id)) m.id = uid();
       if (data.team && !db.teams.some(t => t.id === data.team.id)) db.teams.push(data.team);
@@ -2031,6 +2485,7 @@ function importFile(inp){
       const d = migrate(data); let nt = 0, nm = 0;
       for (const t of d.teams) if (!db.teams.some(x => x.id === t.id)){ db.teams.push(t); nt++; }
       for (const m of d.matches) if (!db.matches.some(x => x.id === m.id)){ db.matches.push(m); nm++; }
+      for (const g of d.drills) if (!db.drills.some(x => x.id === g.id)) db.drills.push(g);
       saveDb(); closeModal(); render(); toast(`${nt} takım, ${nm} maç eklendi`, 'ok');
     };
     $('#impReplace').onclick = () => { db = migrate(data); saveDb(); closeModal(); render(); toast('Yedek yüklendi', 'ok'); };
@@ -2051,16 +2506,16 @@ function loadDemo(){
   const m = newMatchObj(team, {opp:'Rakip Spor', date:todayIso(), place:'Spor Salonu', comp:'Demo maç', bestOf:5, setPts:25, tiePts:15});
   db.matches.push(m); db.currentMatchId = m.id; db.activeTeamId = team.id;
   simulateDemo(m, team);
-  saveDb(); ui.reportScope = 'all'; ui.playerPid = null; ui.seasonTeam = null; ui.seasonSel = null; go('report'); toast('Demo maç yüklendi — menüden raporları incele', 'ok');
+  saveDb(); resetMatchUi(); go('report'); toast('Demo maç yüklendi — menüden raporları incele', 'ok');
 }
 function simulateDemo(m, team){
-  const rnd = mulberry32(20261102);
+  const rnd = mulberry32(42);
   const pick = a => a[Math.floor(rnd() * a.length)];
   const w = list => { let r = rnd() * list.reduce((a, b) => a + b[1], 0); for (const [v, p] of list){ r -= p; if (r < 0) return v; } return list[list.length - 1][0]; };
   const P = num => team.players.find(p => p.num === num).id;
   const pos = pid => team.players.find(p => p.id === pid).pos;
   let ts = Date.now() - 2 * 3600 * 1000;
-  const push = ev => { ev.id = uid(); ev.ts = (ts += 9000 + Math.floor(rnd() * 22000)); m.events.push(ev); };
+  const push = ev => { if (ev.t === 'opp') ev.num = pick([2, 6, 9, 11, 13, 17]); ev.id = uid(); ev.ts = (ts += 9000 + Math.floor(rnd() * 22000)); m.events.push(ev); };
   const base = {1:P(1), 2:P(3), 3:P(5), 4:P(4), 5:P(7), 6:P(8)};
   let serve = 'U';
   for (let set = 1; set <= 5; set++){
@@ -2078,7 +2533,12 @@ function simulateDemo(m, team){
       const blockers = front.filter(x => pos(x) !== 'S');
       const diggers = [...back.filter(x => pos(x) !== 'MB'), ...s.libs];
       const receivers = [...s.libs, ...[...front, ...back].filter(x => pos(x) === 'OH')];
-      const act = (pid, sk, ev) => { push({t:'act', set, pid, sk, ev}); return (m.flow[sk] || {})[ev] || ''; };
+      const act = (pid, sk, ev) => {
+        const e = {t:'act', set, pid, sk, ev};
+        if (sk === 'S'){ e.z1 = pick([1, 1, 6, 5]); e.z2 = pick([1, 1, 5, 5, 6, 6, 7, 8, 9]); }
+        if (sk === 'A'){ e.z1 = pos(pid) === 'MB' ? 3 : pos(pid) === 'OP' ? pick([2, 2, 2, 9]) : pick([4, 4, 4, 8]); e.z2 = pick([1, 1, 5, 5, 6, 7, 9, 2, 4, 8]); }
+        push(e); return (m.flow[sk] || {})[ev] || '';
+      };
       let done = false;
       if (s.serve === 'U'){
         if (act(s.zones[1], 'S', w([['#', 6], ['+', 22], ['!', 24], ['-', 30], ['/', 5], ['=', 13]]))) continue;
