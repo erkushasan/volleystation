@@ -1,7 +1,7 @@
 // VoleyStat çevrimdışı önbellek.
 // Sayfa (HTML): önce internetten güncelini dener (en çok 3 sn), olmazsa önbellekten açar.
 // Diğer dosyalar (ikon, manifest): önce önbellek, arka planda güncelle.
-const CACHE = 'voleystat-v4';
+const CACHE = 'voleystat-v5';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

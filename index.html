@@ -467,7 +467,7 @@ h2,h3{margin:0}
 </div>
 <div id="modal-root"></div>
 <div id="toasts"></div>
-<input type="file" id="fileIn" accept=".json,application/json,text/plain" class="hidden" onchange="importFile(this)">
+<input type="file" id="fileIn" accept=".json,.txt,application/json,text/plain,*/*" class="hidden" onchange="importFile(this)">
 
 <script>
 'use strict';
@@ -1465,7 +1465,7 @@ function renderReport(){
   if (typeof ui.reportScope === 'number' && !C.sets[ui.reportScope]) ui.reportScope = 'all';
   const btn = (k, l) => `<button class="${ui.reportScope === k ? 'on' : ''}" onclick="ui.reportScope=${typeof k === 'number' ? k : `'${k}'`};renderReport()">${l}</button>`;
   const bar = `<div class="toolbar no-print"><div class="seg">${btn('all', 'Tüm Maç')}${started.map(n => btn(n, n + '. Set')).join('')}${started.length > 1 ? btn('stack', 'Tüm setler alt alta') : ''}</div>
-    <span class="grow"></span><button class="btn" onclick="exportReportCsv()">${I('dl')} Excel (CSV)</button><button class="btn pri" onclick="window.print()">${I('print')} Yazdır / PDF</button></div>`;
+    <span class="grow"></span><button class="btn" onclick="exportReportCsv()">${I('dl')} Excel (CSV)</button><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>`;
   if (!started.length){ root.innerHTML = bar + emptyState('Bu maçta henüz set başlamadı.', `<button class="btn pri" onclick="go('live')">${I('ball')} Canlı Maç</button>`); return; }
   const body = ui.reportScope === 'stack' ? reportSheet(m, C, 'all') + started.map(n => reportSheet(m, C, n)).join('') : reportSheet(m, C, ui.reportScope);
   root.innerHTML = bar + body;
@@ -1686,6 +1686,44 @@ function anchorDownload(blob, name){
   a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+/* ---- PDF / Yazdır ----
+   iOS Ana Ekran uygulamasında (standalone) window.print() hiçbir şey yapmaz → raporun HTML'i paylaşılır (Safari'de aç → Paylaş → Yazdır → PDF).
+   Diğer her yerde window.print(); başarısız olursa aynı HTML indirilir. */
+function pickPrintPath(env){ return env && env.ios && env.standalone ? 'share' : 'print'; }
+function printFileName(title){ return slug(title) + '.html'; }
+function buildPrintHtml(title, bodyHtml, css){
+  return `<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>${css}</style>
+<style>html,body{height:auto!important;overflow:auto!important;background:#fff}.pdoc{padding:12px}.pbar{background:#0f2747;color:#fff;padding:10px 14px;font:14px system-ui,sans-serif;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.pbar button{padding:8px 14px;border:0;border-radius:6px;font-weight:700}</style></head>
+<body><div class="pbar no-print"><button onclick="window.print()">PDF / Yazdır</button><span>Paylaş ${'→'} Yazdır ${'→'} PDF olarak kaydet</span></div>
+<div class="pdoc">${bodyHtml}</div></body></html>`;
+}
+function printTitle(){ const m = curMatch(); return ui.view === 'season' ? 'VoleyStat sezon' : m ? `${m.teamName} - ${m.opp}` : 'VoleyStat'; }
+function currentPrintHtml(){
+  const c = $('#content').cloneNode(true);
+  c.querySelectorAll('.no-print,.nojs').forEach(n => n.remove());
+  c.querySelectorAll('[onclick]').forEach(n => n.removeAttribute('onclick'));
+  const css = Array.from(document.querySelectorAll('style')).map(s => s.textContent).join('\n');
+  return buildPrintHtml(printTitle(), c.innerHTML, css);
+}
+function saveReportHtml(){ download(printFileName(printTitle()), currentPrintHtml(), 'text/html'); }
+function openInSafari(view){
+  const w = window.open(location.href.split('#')[0] + '#print=' + encodeURIComponent(view || ui.view), '_blank');
+  if (!w) toast('Yeni sekme açılamadı; HTML dosyasını paylaşın', 'warn');
+}
+function printOrShare(view){
+  view = view || ui.view;
+  if (pickPrintPath({ios:IS_IOS, standalone:IS_STANDALONE}) === 'share'){
+    openModal(`<div class="modal-h"><h3>PDF olarak kaydet</h3></div><div class="modal-b">
+      <p style="margin:0">Ana Ekran uygulamasında doğrudan yazdırma desteklenmez. Rapor, yazdırılabilir bir HTML dosyası olarak paylaşılır:</p>
+      <ol style="margin:8px 0 0;padding-left:20px"><li><b>HTML dosyasını paylaş</b>'a dokun, <b>Dosyalar'a Kaydet</b>'i seç.</li><li>Dosyayı <b>Safari</b>'de aç.</li><li><b>Paylaş → Yazdır</b>'a gir, önizlemeyi iki parmakla büyüt → <b>PDF</b> olarak kaydedilir.</li></ol>
+      <div class="note">“Safari'de aç” seçeneği aynı uygulamayı Safari'de açar ve yazdırmayı dener; ancak Safari verileri Ana Ekran uygulamasıyla paylaşmaz, orada maç yoksa boş görünür. Önce HTML dosyası yolunu kullanın.</div></div>
+      <div class="modal-f"><button class="btn" onclick="closeModal()">Kapat</button><button class="btn" onclick="openInSafari('${esc(view)}')">Safari'de aç</button><button class="btn pri" onclick="saveReportHtml()">HTML dosyasını paylaş</button></div>`, 'sm');
+    return;
+  }
+  try { if (typeof window.print !== 'function') throw new Error('print yok'); window.print(); }
+  catch (e){ saveReportHtml(); toast('Yazdırma açılamadı; rapor HTML dosyası olarak indirildi (açıp yazdırabilirsiniz)', 'warn'); }
+}
 function statCsv(st){
   return [st.pts, st.err, st.bp, st.pts - st.err, st.S.t, st.S['='], st.S['#'], st.R.t, st.R['='], rPos(st) ?? '', rExc(st) ?? '',
           st.A.t, st.A['='], st.A['/'], st.A['#'], aKill(st) ?? '', aEff(st) ?? '', st.B['#'], st.D.t, st.D['='], st.E.t, st.E['='] + st.E['/'], st.F.t, st.F['=']];
@@ -1770,7 +1808,7 @@ function renderSets(){
   }).join('');
   const teamCells = sets.map(s => `<td class="c">${metric.f(statOf(C.acts.filter(x => x.info.set === s.n))).h}</td>`).join('');
   root.innerHTML = `
-    <div class="toolbar no-print"><b style="font-size:16px">Set Analizi</b><span class="muted">${esc(m.teamName)} – ${esc(m.opp)}</span><span class="grow"></span><button class="btn pri" onclick="window.print()">${I('print')} Yazdır</button></div>
+    <div class="toolbar no-print"><b style="font-size:16px">Set Analizi</b><span class="muted">${esc(m.teamName)} – ${esc(m.opp)}</span><span class="grow"></span><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>
     <div class="sheet">
       <div class="tbar" style="margin-top:0">Set set takım özeti</div>
       <div class="tw"><table class="tbl"><thead>
@@ -1824,7 +1862,7 @@ function renderPlayer(){
   const btn = (k, l) => `<button class="${scope === k ? 'on' : ''}" onclick="ui.playerScope=${typeof k === 'number' ? k : `'${k}'`};renderPlayer()">${l}</button>`;
   root.innerHTML = `
     <div class="toolbar no-print"><select class="inp" onchange="ui.playerPid=this.value;renderPlayer()">${pl.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>#${esc(x.num)} ${esc(x.name)}</option>`).join('')}</select>
-      <div class="seg">${btn('all', 'Tüm maç')}${sets.map(s => btn(s.n, s.n + '. Set')).join('')}</div><span class="grow"></span><button class="btn" onclick="window.print()">${I('print')} Yazdır</button></div>
+      <div class="seg">${btn('all', 'Tüm maç')}${sets.map(s => btn(s.n, s.n + '. Set')).join('')}</div><span class="grow"></span><button class="btn" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>
     <div class="sheet">
       <div class="rep-head" style="grid-template-columns:1fr auto">
         <div><div class="rep-kicker">Oyuncu Analizi<span>${scope === 'all' ? 'Tüm maç' : scope + '. Set'}</span></div><div class="rep-title">#${esc(p.num)} ${esc(p.name)}</div><div class="rep-meta">${POS[p.pos] || ''} · ${esc(m.teamName)} – ${esc(m.opp)} · ${esc(fmtDate(m.date))}</div></div>
@@ -2136,7 +2174,7 @@ function renderSeason(){
   root.innerHTML = `
     <div class="toolbar no-print"><b style="font-size:16px">Sezon Raporu</b>
       ${teams.length > 1 ? `<select class="inp sm" onchange="ui.seasonTeam=this.value;ui.seasonSel=null;renderSeason()">${teams.map(t => `<option value="${t.id}" ${t.id === ui.seasonTeam ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : `<span class="muted">${esc(team ? team.name : '')}</span>`}
-      <span class="grow"></span><button class="btn" onclick="exportSeasonCsv()">${I('dl')} Excel (CSV)</button><button class="btn pri" onclick="window.print()">${I('print')} Yazdır</button></div>
+      <span class="grow"></span><button class="btn" onclick="exportSeasonCsv()">${I('dl')} Excel (CSV)</button><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>
     <div class="card no-print" style="margin-bottom:12px"><div class="sub-h" style="margin-top:0">Rapora dahil edilen maçlar</div><div class="chips">
       ${matches.map(m => `<label class="chip ${ui.seasonSel.has(m.id) ? 'sel' : ''}" style="cursor:pointer"><input type="checkbox" ${ui.seasonSel.has(m.id) ? 'checked' : ''} onchange="toggleSeason('${m.id}')"> ${esc(fmtDate(m.date))} · ${esc(m.opp)}</label>`).join('')}</div></div>
     <div class="sheet">
@@ -2246,7 +2284,7 @@ function renderDirs(){
     <div class="toolbar no-print"><b style="font-size:16px">Hücum &amp; Yönler</b>
       <div class="seg"><button class="${sk === 'A' ? 'on' : ''}" onclick="ui.dirSk='A';renderDirs()">Attack</button><button class="${sk === 'S' ? 'on' : ''}" onclick="ui.dirSk='S';renderDirs()">Serve</button></div>
       <div class="seg">${seg('all', 'Tüm maç')}${sets.map(n => seg(n, n + '. Set')).join('')}</div>
-      <span class="grow"></span><button class="btn pri" onclick="window.print()">${I('print')} Yazdır</button></div>
+      <span class="grow"></span><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>
     <div class="sheet">${dist}
       <div class="tbar" ${dist ? '' : 'style="margin-top:0"'}>${sk === 'A' ? 'Hücum' : 'Servis'} yönleri<span>${esc(m.teamName)} – ${esc(m.opp)}</span></div>
       <div class="toolbar no-print" style="margin:8px 0"><select class="inp sm" onchange="ui.dirPid=this.value;renderDirs()"><option value="all">Tüm oyuncular</option>${pls.map(p => `<option value="${p.id}" ${ui.dirPid === p.id ? 'selected' : ''}>#${esc(p.num)} ${esc(p.name)} (${cnt[p.id]})</option>`).join('')}</select></div>
@@ -2445,52 +2483,176 @@ function exportMatch(id){
   const m = db.matches.find(x => x.id === id); if (!m) return;
   download(`${slug(m.teamName)}_${slug(m.opp)}_${m.date || ''}.json`, JSON.stringify({type:'voleystat-match', match:m, team:db.teams.find(t => t.id === m.teamId) || null}), 'application/json');
 }
-// İçe aktarılan dosyadaki kimlikler HTML'e ham basıldığı için yalnızca beklenen biçimdekiler kabul edilir.
-function idsOk(d){
-  const ok = v => v == null || /^[A-Za-z0-9_-]{1,40}$/.test(String(v));
-  const pl = a => (a || []).every(p => p && ok(p.id) && typeof p.num === 'number');
-  try {
-    for (const t of d.teams || []) if (!ok(t.id) || !pl(t.players)) return false;
-    for (const m of d.matches || []){
-      if (!ok(m.id) || !ok(m.teamId) || !pl(m.players)) return false;
-      for (const e of m.events || []){
-        if (!ok(e.id) || !ok(e.pid) || !ok(e.in) || !ok(e.out) || !ok(e.setter)) return false;
-        if (e.set != null && !Number.isInteger(e.set)) return false;
-        if (e.t === 'act' && (!SK[e.sk] || !EFFECTS.includes(e.ev))) return false;
-        if (e.zones && !Object.values(e.zones).every(ok)) return false;
-        if (e.libs && !e.libs.every(ok)) return false;
-      }
+/* ---- İçe aktarma ----
+   Kimlikler HTML'e ham basıldığı için yalnızca ID_RE biçimindekiler tutulur; geçersizler REDDEDİLMEZ, tüm referanslarla birlikte
+   tutarlı biçimde yeni kimliğe çevrilir. Tanınmayan (yeni sürüm) alanlar olduğu gibi korunur. */
+const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const shortStr = v => String(v ?? '').slice(0, 40);
+// Bayt dizisi → metin: UTF-8 (BOM'lu/BOM'suz) ve UTF-16 LE/BE (BOM'lu ya da '{' / '[' ile başlayan) desteklenir.
+function decodeImportBuffer(buf){
+  const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const utf16 = (off, le) => {
+    const units = []; for (let i = off; i + 1 < u.length; i += 2) units.push(le ? (u[i] | u[i + 1] << 8) : (u[i] << 8 | u[i + 1]));
+    let s = ''; for (let i = 0; i < units.length; i += 8192) s += String.fromCharCode.apply(null, units.slice(i, i + 8192));
+    return s;
+  };
+  let s;
+  if (u.length >= 2 && u[0] === 0xFF && u[1] === 0xFE) s = utf16(2, true);
+  else if (u.length >= 2 && u[0] === 0xFE && u[1] === 0xFF) s = utf16(2, false);
+  else if (u.length >= 2 && (u[0] === 0x7B || u[0] === 0x5B) && u[1] === 0) s = utf16(0, true);
+  else if (u.length >= 2 && u[0] === 0 && (u[1] === 0x7B || u[1] === 0x5B)) s = utf16(0, false);
+  else s = new TextDecoder('utf-8').decode(u.subarray(u.length >= 3 && u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF ? 3 : 0));
+  return s;
+}
+// Metin → JSON; hata nedenini düz metin (esc'siz) döndürür.
+function parseImportText(text){
+  const t = String(text ?? '').replace(/^[﻿​\s]+/, '').replace(/[﻿​\s]+$/, '');
+  if (!t) return {ok:false, msg:'Dosya boş.'};
+  try { return {ok:true, data:JSON.parse(t)}; }
+  catch (e){ return {ok:false, msg:`Dosya JSON değil (ilk karakterler: ${t.slice(0, 40)})` + (t[0] === '<' ? ' — bu bir web sayfası; yedek dosyası yerine sayfa kaydedilmiş olabilir. Yedeği "Yedek indir" ile yeniden alın.' : '')}; }
+}
+// JSON → {kind:'match'|'backup', data:{teams,matches,drills,...}} ya da {kind:null, reason}
+function normalizeImport(raw){
+  const isObj = o => o && typeof o === 'object' && !Array.isArray(o);
+  const list = v => Array.isArray(v) ? v.filter(isObj) : (isObj(v) ? Object.values(v).filter(isObj) : []);
+  if (Array.isArray(raw)) raw = {matches:raw};
+  if (!isObj(raw)) return {kind:null, reason:'JSON bir nesne değil (VoleyStat yedeği ya da maç dosyası bekleniyordu).'};
+  if (raw.type === 'voleystat-match' || (isObj(raw.match) && raw.matches == null)){
+    if (!isObj(raw.match)) return {kind:null, reason:'Tek maç dosyasında "match" alanı yok.'};
+    return {kind:'match', data:{teams:isObj(raw.team) ? [raw.team] : [], matches:[raw.match], drills:[]}};
+  }
+  const has = o => isObj(o) && (o.matches != null || o.teams != null);
+  let src = has(raw) ? raw : null;
+  if (!src) for (const k of ['db', 'data', 'backup', 'payload', 'state']) if (has(raw[k])){ src = raw[k]; break; }
+  if (!src){
+    if (Array.isArray(raw.events) && (raw.opp !== undefined || Array.isArray(raw.players))) return {kind:'match', data:{teams:[], matches:[raw], drills:[]}};
+    return {kind:null, reason:'Bu dosya bir VoleyStat yedeği ya da maç dosyası değil (teams / matches alanı yok).'};
+  }
+  const data = Object.assign({}, src, {teams:list(src.teams), matches:list(src.matches), drills:list(src.drills)});
+  return {kind:'backup', data};
+}
+// Kimlik temizliği + doğrulama. Dönüş: {ok, data, remapped} ya da {ok:false, reason}
+function sanitizeImport(d){
+  const map = new Map(); let remapped = 0, seq = 0;
+  const fresh = () => { remapped++; return uid() + (seq++).toString(36); };
+  const fix = v => {
+    if (v == null || v === '') return null;
+    if (typeof v === 'string' || typeof v === 'number'){
+      if (ID_RE.test(String(v))) return v;
+      const k = String(v); if (!map.has(k)) map.set(k, fresh()); return map.get(k);
     }
-    for (const g of d.drills || []) if (!ok(g.id) || !ok(g.teamId) || !pl(g.players) || !(g.acts || []).every(a => ok(a.pid) && SK[a.sk] && EFFECTS.includes(a.ev))) return false;
-  } catch (e){ return false; }
-  return true;
+    return fresh();
+  };
+  const fixReq = v => { const r = fix(v); if (r != null) return r; remapped++; return uid() + (seq++).toString(36); };
+  const out = clone(d);
+  try {
+    const players = (arr, where) => {
+      if (arr == null) return [];
+      if (!Array.isArray(arr)) throw new Error(`${where}: oyuncu listesi geçersiz`);
+      for (const p of arr){
+        if (!p || typeof p !== 'object') throw new Error(`${where}: oyuncu kaydı geçersiz`);
+        p.id = fixReq(p.id);
+        if (p.num == null || p.num === '') p.num = 0;
+        const n = typeof p.num === 'string' ? Number(p.num) : p.num;
+        if (typeof n !== 'number' || !isFinite(n)) throw new Error(`${where}: "${shortStr(p.name)}" oyuncusunun forma numarası geçersiz`);
+        p.num = n;
+      }
+      return arr;
+    };
+    const act = (a, where) => {
+      if (!SK[a.sk]) throw new Error(`${where}: olay ${shortStr(a.id)} beceri kodu geçersiz ("${shortStr(a.sk)}")`);
+      if (!EFFECTS.includes(a.ev)) throw new Error(`${where}: olay ${shortStr(a.id)} değerlendirme kodu geçersiz ("${shortStr(a.ev)}")`);
+    };
+    out.teams = out.teams.map(t => { t.id = fixReq(t.id); t.players = players(t.players, `takım "${shortStr(t.name)}"`); return t; });
+    out.matches = out.matches.map(m => {
+      const where = `maç "${shortStr(m.opp || m.id)}"`;
+      m.id = fixReq(m.id); m.teamId = fix(m.teamId); m.players = players(m.players, where);
+      if (m.events != null && !Array.isArray(m.events)) throw new Error(`${where}: olay listesi geçersiz`);
+      m.events = (m.events || []).map((e, i) => {
+        if (!e || typeof e !== 'object') throw new Error(`${where}: ${i + 1}. olay geçersiz`);
+        e.id = fixReq(e.id);
+        for (const k of ['pid', 'in', 'out', 'setter']) if (k in e) e[k] = fix(e[k]);
+        if (typeof e.set === 'string' && /^\d+$/.test(e.set)) e.set = Number(e.set);
+        if (e.set != null && !Number.isInteger(e.set)) throw new Error(`${where}: olay ${shortStr(e.id)} set numarası geçersiz`);
+        if (e.t === 'act') act(e, where);
+        if (e.zones != null){
+          if (typeof e.zones !== 'object' || Array.isArray(e.zones)) throw new Error(`${where}: olay ${shortStr(e.id)} dizilişi (zones) geçersiz`);
+          for (const z of Object.keys(e.zones)) e.zones[z] = fix(e.zones[z]);
+        }
+        if (e.libs != null){
+          if (!Array.isArray(e.libs)) throw new Error(`${where}: olay ${shortStr(e.id)} libero listesi geçersiz`);
+          e.libs = e.libs.map(fix);
+        }
+        return e;
+      });
+      return m;
+    });
+    out.drills = out.drills.map(g => {
+      const where = `idman "${shortStr(g.name || g.id)}"`;
+      g.id = fixReq(g.id); g.teamId = fix(g.teamId); g.players = players(g.players, where);
+      if (!Array.isArray(g.acts)) throw new Error(`${where}: aksiyon listesi geçersiz`);
+      for (const a of g.acts){ if (!a || typeof a !== 'object') throw new Error(`${where}: aksiyon geçersiz`); a.pid = fix(a.pid); act(a, where); }
+      return g;
+    });
+    if ('activeTeamId' in out) out.activeTeamId = fix(out.activeTeamId);
+    if ('currentMatchId' in out) out.currentMatchId = fix(out.currentMatchId);
+  } catch (e){ return {ok:false, reason:e.message}; }
+  return {ok:true, data:out, remapped};
+}
+// Kopya maç mantığı (saf): inc önceden migrate edilmiş olmalı. mode: 'skip' | 'copy' | 'overwrite'
+function countDupes(target, inc){ return inc.matches.filter(m => target.matches.some(x => x.id === m.id)).length; }
+function mergeImport(target, inc, mode){
+  const r = {nt:0, nm:0, nu:0, nc:0, ns:0};
+  for (const t of inc.teams) if (!target.teams.some(x => x.id === t.id)){ target.teams.push(t); r.nt++; }
+  for (const m of inc.matches){
+    const i = target.matches.findIndex(x => x.id === m.id);
+    if (i < 0){ target.matches.push(m); r.nm++; }
+    else if (mode === 'overwrite'){ target.matches[i] = m; r.nu++; }
+    else if (mode === 'copy'){ m.id = uid(); target.matches.push(m); r.nc++; }
+    else r.ns++;
+  }
+  target.drills = target.drills || [];
+  for (const g of inc.drills || []) if (!target.drills.some(x => x.id === g.id)) target.drills.push(g);
+  return r;
+}
+function importError(msg){
+  openModal(`<div class="modal-h"><h3>Dosya yüklenemedi</h3></div><div class="modal-b"><p style="margin:0">${esc(msg)}</p></div>
+    <div class="modal-f"><button class="btn pri" onclick="closeModal()">Tamam</button></div>`, 'sm');
 }
 function importFile(inp){
   const file = inp.files && inp.files[0]; inp.value = ''; if (!file) return;
   const rd = new FileReader();
-  rd.onload = () => {
-    let data; try { data = JSON.parse(rd.result); } catch (e){ return toast('Dosya okunamadı (geçerli bir yedek değil)', 'bad'); }
-    const chk = data && data.type === 'voleystat-match' ? {teams:data.team ? [data.team] : [], matches:data.match ? [data.match] : []} : data;
-    if (chk && typeof chk === 'object' && !idsOk(chk)) return toast('Dosyada beklenmeyen veriler var; güvenlik nedeniyle yüklenmedi', 'bad');
-    if (data && data.type === 'voleystat-match' && data.match){
-      const m = data.match; if (db.matches.some(x => x.id === m.id)) m.id = uid();
-      if (data.team && !db.teams.some(t => t.id === data.team.id)) db.teams.push(data.team);
-      db.matches.push(migrate({matches:[m]}).matches[0]); saveDb(); render(); return toast('Maç yüklendi', 'ok');
-    }
-    if (!data || !Array.isArray(data.matches) || !Array.isArray(data.teams)) return toast('Bu dosya bir VoleyStat yedeği değil', 'bad');
-    openModal(`<div class="modal-h"><h3>Yedeği yükle</h3></div><div class="modal-b"><p style="margin:0">Yedekte <b>${data.teams.length}</b> takım ve <b>${data.matches.length}</b> maç var. Nasıl yüklensin?</p>
-      <div class="note"><b>Birleştir:</b> mevcut verilerin korunur, yedekte olup burada olmayanlar eklenir.<br><b>Değiştir:</b> buradaki tüm veriler silinir, yerine yedek gelir.</div></div>
-      <div class="modal-f"><button class="btn" onclick="closeModal()">Vazgeç</button><button class="btn dan" id="impReplace">Değiştir</button><button class="btn pri" id="impMerge">Birleştir</button></div>`, 'sm');
-    $('#impMerge').onclick = () => {
-      const d = migrate(data); let nt = 0, nm = 0;
-      for (const t of d.teams) if (!db.teams.some(x => x.id === t.id)){ db.teams.push(t); nt++; }
-      for (const m of d.matches) if (!db.matches.some(x => x.id === m.id)){ db.matches.push(m); nm++; }
-      for (const g of d.drills) if (!db.drills.some(x => x.id === g.id)) db.drills.push(g);
-      saveDb(); closeModal(); render(); toast(`${nt} takım, ${nm} maç eklendi`, 'ok');
-    };
-    $('#impReplace').onclick = () => { db = migrate(data); saveDb(); closeModal(); render(); toast('Yedek yüklendi', 'ok'); };
+  rd.onload = () => { try { handleImportText(decodeImportBuffer(rd.result)); } catch (e){ importError('Dosya işlenemedi: ' + (e && e.message || e)); } };
+  rd.onerror = () => importError('Dosya okunamadı: tarayıcı dosyayı açamadı. Dosyayı yeniden indirip tekrar deneyin.');
+  rd.readAsArrayBuffer(file);
+}
+function handleImportText(text){
+  const p = parseImportText(text); if (!p.ok) return importError(p.msg);
+  const n = normalizeImport(p.data); if (!n.kind) return importError(n.reason);
+  const s = sanitizeImport(n.data); if (!s.ok) return importError('Dosya yüklenmedi — ' + s.reason);
+  const data = s.data, fixNote = s.remapped ? ` (${s.remapped} geçersiz kimlik güvenli biçimde yeniden atandı)` : '';
+  const pick = {}; for (const k of ['version', 'teams', 'matches', 'drills', 'settings', 'currentMatchId', 'activeTeamId']) if (data[k] !== undefined) pick[k] = data[k];
+  const inc = migrate(pick);
+  if (n.kind === 'match'){
+    const done = mode => { const r = mergeImport(db, inc, mode); saveDb(); closeModal(); render(); toast(r.nu ? 'Maç üzerine yazıldı' : r.ns ? 'Maç zaten vardı, eklenmedi' : 'Maç yüklendi' + fixNote, 'ok'); };
+    if (!countDupes(db, inc)) return done('skip');
+    const m = inc.matches[0];
+    openModal(`<div class="modal-h"><h3>Bu maç zaten var</h3></div><div class="modal-b"><p style="margin:0"><b>${esc(m.teamName)} – ${esc(m.opp)}</b> (${esc(m.date || '')}) bu cihazda kayıtlı. Ne yapılsın?</p>
+      <div class="note"><b>Kopya olarak ekle:</b> iki kayıt da kalır.<br><b>Üzerine yaz:</b> buradaki maç dosyadakiyle değişir.</div></div>
+      <div class="modal-f"><button class="btn" onclick="closeModal()">Vazgeç</button><button class="btn dan" id="impOver">Üzerine yaz</button><button class="btn pri" id="impCopy">Kopya olarak ekle</button></div>`, 'sm');
+    $('#impOver').onclick = () => done('overwrite'); $('#impCopy').onclick = () => done('copy');
+    return;
+  }
+  const dup = countDupes(db, inc);
+  openModal(`<div class="modal-h"><h3>Yedeği yükle</h3></div><div class="modal-b"><p style="margin:0">Yedekte <b>${inc.teams.length}</b> takım ve <b>${inc.matches.length}</b> maç var${esc(fixNote)}. Nasıl yüklensin?</p>
+    <div class="note"><b>Birleştir:</b> mevcut verilerin korunur, yedekte olup burada olmayanlar eklenir.<br><b>Değiştir:</b> buradaki tüm veriler silinir, yerine yedek gelir.</div>
+    ${dup ? `<p style="margin:8px 0 0"><b>${dup}</b> maç bu cihazda zaten var. Birleştirirken: <select id="impDup" class="sel"><option value="skip">Atla</option><option value="copy">Kopya olarak ekle</option><option value="overwrite">Üzerine yaz</option></select></p>` : ''}</div>
+    <div class="modal-f"><button class="btn" onclick="closeModal()">Vazgeç</button><button class="btn dan" id="impReplace">Değiştir</button><button class="btn pri" id="impMerge">Birleştir</button></div>`, 'sm');
+  $('#impMerge').onclick = () => {
+    const mode = $('#impDup') ? $('#impDup').value : 'skip', r = mergeImport(db, inc, mode);
+    saveDb(); closeModal(); render(); toast(`${r.nt} takım, ${r.nm + r.nc} maç eklendi` + (r.nu ? `, ${r.nu} maç üzerine yazıldı` : '') + (r.ns ? `, ${r.ns} maç atlandı` : ''), 'ok');
   };
-  rd.readAsText(file);
+  $('#impReplace').onclick = () => { db = inc; saveDb(); closeModal(); render(); toast('Yedek yüklendi', 'ok'); };
 }
 function wipeAll(){
   ask('<b>Tüm takımlar, oyuncular ve maçlar kalıcı olarak silinsin mi?</b><br>Bu işlem geri alınamaz. Önce yedek indirmen önerilir.', 'Hepsini Sil', () => { db = defaultDb(); saveDb(); ui.view = 'live'; render(); toast('Tüm veriler silindi'); });
@@ -2596,6 +2758,95 @@ showIosHint();
 if (!db.activeTeamId && db.teams[0]) db.activeTeamId = db.teams[0].id;
 if (curMatch()) applySuggestion(curMatch(), compute(curMatch()));
 render();
+
+/* ---------------- Otomatik testler (tarayıcı konsolu: selfTestImport(), selfTestPrint(); ya da adrese #selftest ekle) ---------------- */
+function selfTestImport(){
+  const res = [], T = (name, cond) => res.push({name, ok:!!cond});
+  const b8 = s => new TextEncoder().encode(s);
+  const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a){ o.set(x, p); p += x.length; } return o; };
+  const b16 = (s, le, bom) => { const a = bom ? (le ? [0xFF, 0xFE] : [0xFE, 0xFF]) : []; for (let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); if (le) a.push(c & 255, c >> 8); else a.push(c >> 8, c & 255); } return new Uint8Array(a); };
+  const pl = {id:'p1', num:3, name:'Ayşe', pos:'OH'};
+  const mk = () => ({id:'m1', teamId:'t1', teamName:'A', opp:'B', date:'2026-01-01', players:[Object.assign({}, pl)], events:[{id:'e1', t:'act', set:1, pid:'p1', sk:'A', ev:'#'}]});
+  const single = () => ({type:'voleystat-match', match:mk(), team:{id:'t1', name:'A', players:[Object.assign({}, pl)]}});
+  const json = JSON.stringify(single());
+  // 1 BOM / kodlama
+  T('UTF-8 BOM atlanır', parseImportText(decodeImportBuffer(cat(new Uint8Array([0xEF, 0xBB, 0xBF]), b8(json)))).ok);
+  T('metin başındaki \\uFEFF + boşluk temizlenir', parseImportText('﻿ \n' + json + ' \n').ok);
+  T('(-) yalnız BOM = boş dosya', !parseImportText('﻿').ok && /boş/.test(parseImportText('﻿').msg));
+  T('UTF-16LE BOM\'lu', JSON.stringify(parseImportText(decodeImportBuffer(b16(json, true, true))).data) === json);
+  T('UTF-16BE BOM\'lu', JSON.stringify(parseImportText(decodeImportBuffer(b16(json, false, true))).data) === json);
+  T('UTF-16LE BOM\'suz', parseImportText(decodeImportBuffer(b16(json, true, false))).ok);
+  T('(-) Türkçe harfler UTF-8\'de bozulmaz', decodeImportBuffer(b8('{"n":"şğüıİ"}')) === '{"n":"şğüıİ"}');
+  T('(-) UTF-16 çözümü düz UTF-8\'i bozmaz', parseImportText(decodeImportBuffer(b8(json))).ok);
+  // 2 .txt / uzantısız (içerik ne ise o)
+  T('.txt içeriği (CRLF + boşluk) kabul', parseImportText('  \r\n' + json.replace(/,/g, ',\r\n') + '\r\n').ok);
+  // 3 bozuk JSON mesajı
+  const bad = parseImportText('{"a":1,,,' + 'x'.repeat(60));
+  T('bozuk JSON: "Dosya JSON değil" + ilk karakterler', !bad.ok && bad.msg.indexOf('Dosya JSON değil (ilk karakterler: {"a":1,,,x') === 0);
+  T('bozuk JSON: en çok 40 karakter gösterilir', bad.msg.indexOf('x'.repeat(40)) < 0 && bad.msg.indexOf('x'.repeat(31)) > 0);
+  T('(-) HTML sayfası için ipucu', /web sayfası/.test(parseImportText('<html><body>x').msg));
+  // 4 kimlik yeniden atama
+  const evil = single(); evil.team.id = 't 1<x>'; evil.match.teamId = 't 1<x>'; evil.team.players[0].id = 'p"1'; evil.match.players[0].id = 'p"1';
+  evil.match.events[0].pid = 'p"1'; evil.match.events.push({id:'e2', t:'start', set:1, zones:{1:'p"1', 2:'p1'}, libs:['p"1'], setter:'p"1', serve:'U'});
+  const sn = sanitizeImport(normalizeImport(evil).data), mm = sn.data.matches[0];
+  T('geçersiz kimlikler ID_RE\'ye uyar', sn.ok && sn.remapped > 0 && ID_RE.test(mm.teamId) && ID_RE.test(sn.data.teams[0].id) && ID_RE.test(mm.players[0].id));
+  T('referanslar tutarlı (pid / zones / libs / setter / oyuncu)', mm.events[0].pid === mm.players[0].id && mm.events[1].zones[1] === mm.players[0].id && mm.events[1].libs[0] === mm.players[0].id && mm.events[1].setter === mm.players[0].id);
+  T('takım kimliği ile teamId aynı yeni kimlik', mm.teamId === sn.data.teams[0].id);
+  T('(-) geçerli kimlik değişmez, sayaç 0', (() => { const r = sanitizeImport(normalizeImport(single()).data); return r.ok && r.remapped === 0 && r.data.matches[0].events[0].pid === 'p1' && r.data.matches[0].events[1] === undefined; })());
+  T('(-) geçerli kimlik zones içinde de değişmez', (() => { const r = single(); r.match.events.push({id:'e2', t:'start', zones:{1:'p1'}}); return sanitizeImport(normalizeImport(r).data).data.matches[0].events[1].zones[1] === 'p1'; })());
+  T('nesne olan kimlik yeni kimlik alır', (() => { const r = single(); r.match.events[0].pid = {x:1}; const s = sanitizeImport(normalizeImport(r).data); return s.ok && ID_RE.test(s.data.matches[0].events[0].pid); })());
+  // 5 yeni sürüm alanları
+  const nv = single(); Object.assign(nv.match, {video:{u:1}, calib:{a:1}, draft:true, aiJob:'j'}); Object.assign(nv.match.events[0], {vt:12.5, src:'ai', aiId:'a1', z1:2, z2:5, num:7, stype:'f', etype:'x', call:'k', comb:'c', blk:2, atype:'t', rext:1, sz1:1, sz2:2});
+  const nvs = sanitizeImport(normalizeImport(nv).data), ne = nvs.ok && nvs.data.matches[0].events[0];
+  T('yeni sürüm alanları reddedilmez ve korunur', nvs.ok && ne.vt === 12.5 && ne.src === 'ai' && ne.aiId === 'a1' && ne.z1 === 2 && ne.stype === 'f' && ne.sz2 === 2 && nvs.data.matches[0].video.u === 1 && nvs.data.matches[0].draft === true);
+  T('(-) yeni alanlı maç migrate sonrası da kalır', migrate(nvs.data).matches[0].aiJob === 'j');
+  // 6 beceri / değerlendirme nedeni
+  const b1 = single(); b1.match.events[0].sk = 'Z'; const r1 = sanitizeImport(normalizeImport(b1).data);
+  T('geçersiz beceri: ret + neden (maç, olay, beceri kodu)', !r1.ok && /maç "B"/.test(r1.reason) && /olay e1/.test(r1.reason) && /beceri kodu geçersiz/.test(r1.reason));
+  const b2 = single(); b2.match.events[0].ev = '?'; const r2 = sanitizeImport(normalizeImport(b2).data);
+  T('geçersiz değerlendirme: ret + neden', !r2.ok && /değerlendirme kodu geçersiz/.test(r2.reason));
+  T('(-) geçerli beceri/değerlendirme kabul', sanitizeImport(normalizeImport(single()).data).ok);
+  const b3 = single(); b3.match.players[0].num = 'abc';
+  T('geçersiz forma numarası nedenle reddedilir; "7" sayıya çevrilir', !sanitizeImport(normalizeImport(b3).data).ok && (() => { const q = single(); q.match.players[0].num = '7'; return sanitizeImport(normalizeImport(q).data).data.matches[0].players[0].num === 7; })());
+  // 7 kopya maç mantığı
+  const mkInc = () => migrate({teams:[], matches:[mk()], drills:[]}), tgt = () => ({teams:[], matches:[mk()], drills:[]});
+  T('countDupes aynı kimliği sayar', countDupes(tgt(), mkInc()) === 1);
+  T('(-) countDupes farklı kimlikte 0', (() => { const i = mkInc(); i.matches[0].id = 'zzz'; return countDupes(tgt(), i) === 0; })());
+  T('mode=skip: eklenmez', (() => { const t = tgt(), r = mergeImport(t, mkInc(), 'skip'); return t.matches.length === 1 && r.ns === 1; })());
+  T('mode=copy: yeni kimlikle eklenir', (() => { const t = tgt(), r = mergeImport(t, mkInc(), 'copy'); return t.matches.length === 2 && t.matches[1].id !== 'm1' && ID_RE.test(t.matches[1].id) && r.nc === 1; })());
+  T('mode=overwrite: yerinde değişir', (() => { const t = tgt(), i = mkInc(); i.matches[0].opp = 'YENI'; const r = mergeImport(t, i, 'overwrite'); return t.matches.length === 1 && t.matches[0].opp === 'YENI' && r.nu === 1; })());
+  // 8 tek maç / tam yedek ayrımı
+  T('voleystat-match → kind match', normalizeImport(single()).kind === 'match');
+  T('voleystat-backup → kind backup', normalizeImport({type:'voleystat-backup', teams:[], matches:[mk()]}).kind === 'backup');
+  T('{teams, matches} → kind backup', normalizeImport({teams:[], matches:[]}).kind === 'backup');
+  T('sarmalı {db:{...}} → kind backup', normalizeImport({db:{teams:[], matches:[mk()]}}).data.matches.length === 1);
+  T('nesne biçimli matches (kimlik→maç) okunur', normalizeImport({teams:{}, matches:{m1:mk()}}).data.matches.length === 1);
+  T('(-) alakasız JSON → kind null + neden', (() => { const r = normalizeImport({foo:1}); return r.kind === null && /teams \/ matches/.test(r.reason); })());
+  T('(-) JSON sayı/metin → kind null', normalizeImport(5).kind === null && normalizeImport('x').kind === null);
+  const fails = res.filter(r => !r.ok).map(r => r.name);
+  console.log(`selfTestImport: ${res.length - fails.length}/${res.length} geçti`, fails.length ? 'BAŞARISIZ: ' + fails.join(' | ') : '');
+  return {total:res.length, pass:res.length - fails.length, fails};
+}
+function selfTestPrint(){
+  const res = [], T = (name, cond) => res.push({name, ok:!!cond});
+  T('iOS + Ana Ekran → paylaş', pickPrintPath({ios:true, standalone:true}) === 'share');
+  T('(-) iOS Safari sekmesi → print', pickPrintPath({ios:true, standalone:false}) === 'print');
+  T('(-) Android/masaüstü standalone → print', pickPrintPath({ios:false, standalone:true}) === 'print');
+  T('(-) masaüstü tarayıcı → print', pickPrintPath({ios:false, standalone:false}) === 'print');
+  T('(-) env yok → print', pickPrintPath(undefined) === 'print');
+  const h = buildPrintHtml('A - <B>', '<table class="tbl"><tr><td>12</td></tr></table>', '.tbl{color:red}@media print{.no-print{display:none}}');
+  T('HTML stil içerir', h.indexOf('<style>.tbl{color:red}@media print') > 0);
+  T('HTML rapor içeriğini içerir', h.indexOf('<td>12</td>') > 0 && /^<!DOCTYPE html>/.test(h));
+  T('başlık kaçışlanır (ham <B> yok)', h.indexOf('<title>A - &lt;B&gt;</title>') > 0 && h.indexOf('<B>') < 0);
+  T('viewport + yazdır düğmesi var', h.indexOf('viewport') > 0 && h.indexOf('window.print()') > 0);
+  T('dosya adı .html ve güvenli', printFileName('Ayşe Spor - Rakip/Ç') === 'ayse_spor_rakip_c.html' && /^[a-z0-9_]+\.html$/.test(printFileName('<>')));
+  const fails = res.filter(r => !r.ok).map(r => r.name);
+  console.log(`selfTestPrint: ${res.length - fails.length}/${res.length} geçti`, fails.length ? 'BAŞARISIZ: ' + fails.join(' | ') : '');
+  return {total:res.length, pass:res.length - fails.length, fails};
+}
+if (location.hash === '#selftest'){ const a = selfTestImport(), b = selfTestPrint(); toast(`Import ${a.pass}/${a.total}, Print ${b.pass}/${b.total}`, a.fails.length + b.fails.length ? 'bad' : 'ok'); }
+// #print=<görünüm>: "Safari'de aç" yolu — sayfa açılınca yazdırmayı dener (Ana Ekran uygulamasında değilse)
+(() => { const m = /^#print=([a-z]+)$/.exec(location.hash); if (m && VIEWS[m[1]]){ ui.view = m[1]; render(); if (!IS_STANDALONE) setTimeout(() => { try { window.print(); } catch (e){} }, 700); } })();
 </script>
 </body>
 </html>
