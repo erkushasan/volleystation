@@ -14,17 +14,18 @@
 |---|---|
 | `VoleyStat.html` | Uygulamanın tamamı (CSS + HTML iskelet + JS). |
 | `web/index.html` | **`VoleyStat.html` ile birebir aynı** (hash aynı). PWA olarak yayınlanan kopya. |
-| `web/sw.js` | Service worker. Cache adı `voleystat-v5`. HTML: network-first (3 sn timeout) → cache. Diğerleri: cache-first + arka planda güncelle (hata yutulur). |
+| `web/sw.js` | Service worker. Cache adı `voleystat-v6`. HTML: network-first (3 sn timeout) → cache. Diğerleri: cache-first + arka planda güncelle (hata yutulur). |
 | `web/manifest.webmanifest` | PWA manifesti (tr, standalone, tema `#0f2747`; ikonlar `any` ve `maskable` ayrı girişler). |
 | `web/icon-192.png`, `icon-512.png`, `apple-touch-icon.png` | İkonlar. Kökte de `apple-touch-icon.png` kopyası var. |
 | `.claude/launch.json` | Yerel sunucu: `python -m http.server 8765 --bind 127.0.0.1` (kökten servis eder → `http://127.0.0.1:8765/web/index.html`). |
 | `volleystation_tr_profesyonel_voleybol_i_statistik_uygulamas.html` | **Eski Gemini sürümü** (kullanıcının ilk verdiği dosya, değiştirilmedi). Tailwind/Font Awesome/Google Fonts CDN'lerine bağlı, rotasyon etiketleri hatalı. VoleyStat bunun yerine yazıldı; geliştirme yapma. |
 
 ### İçe aktarma ve PDF (2026-11-30)
-- Yayın deposunda (erkushasan/volleystation) `index.html` esastır; `VoleyStat.html` ona eşitlenir (`cp index.html VoleyStat.html`).
-- İçe aktarma hattı: `decodeImportBuffer` (UTF-8/BOM, UTF-16) → `parseImportText` → `normalizeImport` (tek maç / yedek / sarmalı) → `sanitizeImport`
+- Yayın deposunda (erkushasan/volleystation) `index.html` esastır; `VoleyStat.html` ona eşitlenir (`Copy-Item index.html VoleyStat.html -Force`).
+- İçe aktarma hattı: `decodeImportBuffer` (UTF-8/BOM, UTF-16) → `parseImportText` (JSON değilse `isCsvReport` ile Excel/CSV özet raporlarını tanıyıp Türkçe yönlendirme verir) → `normalizeImport` (tek maç / yedek / sarmalı) → `sanitizeImport`
   (geçersiz kimlikler referanslarla birlikte yeniden atanır; bilinmeyen alanlar korunur; beceri/değerlendirme hatası nedenle reddedilir) → `mergeImport`
   (aynı maç: atla / kopya / üzerine yaz). Hatalar `importError` modalında gösterilir.
+- Maç JSON dışa aktarma: maç açıkken üst çubukta (`renderTop`), menü/sekme satırında (`renderNav`, Maç Raporu yanında), Maç Raporu/Ayarlar ekranında ve Maçlar listesindeki her satırda `Maçı indir (.json)` düğmesi (`exportMatch` → `matchFileName`: `<takım>-<rakip>-<tarih>.json` + toast yönlendirmesi).
 - Yazdırma: tüm düğmeler `printOrShare(view)`; iOS Ana Ekran uygulamasında yazdırılabilir HTML paylaşılır (`buildPrintHtml`), diğerlerinde `window.print()` (hata → HTML indirme). `#print=<görünüm>` adresi açılınca yazdırmayı dener.
 - Testler: tarayıcı konsolunda `selfTestImport()`, `selfTestPrint()` ya da adrese `#selftest` ekle.
 

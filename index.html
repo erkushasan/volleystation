@@ -50,6 +50,8 @@ h2,h3{margin:0}
 .nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;background:none;color:#cfd8e6;border-radius:7px;font-size:13.5px;font-weight:600;text-align:left}
 @media (hover:hover){.nav-item:hover{background:rgba(255,255,255,.08);color:#fff}}
 .nav-item.active{background:var(--blue);color:#fff}
+.nav-item.nav-act{color:#93c5fd}
+@media (hover:hover){.nav-item.nav-act:hover{background:rgba(147,197,253,.14);color:#fff}}
 .side-foot{padding:10px 14px calc(10px + env(safe-area-inset-bottom));font-size:11px;color:#8fa3bf;border-top:1px solid rgba(255,255,255,.08);line-height:1.5}
 .side-foot button{background:none;border:0;color:#cfe3fb;padding:0;text-decoration:underline;font-size:11px}
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -844,9 +846,11 @@ const VIEWS = {live:renderLive, matches:renderMatches, teams:renderTeams, report
 function render(){ renderNav(); renderTop(); (VIEWS[ui.view] || renderLive)(); }
 function go(v){ ui.view = v; render(); const c = $('#content'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }
 function renderNav(){
+  const m = curMatch();
+  const dlNav = m ? `<button class="nav-item nav-act" onclick="exportMatch('${m.id}')" title="Bu maçı başka cihaza aktarmak için indir">${I('dl')}<span>Maçı indir (.json)</span></button>` : '';
   $('#nav').innerHTML = NAV.map(n => n.g ? `<div class="nav-group">${n.g}</div>` :
-    `<button class="nav-item ${ui.view === n.v ? 'active' : ''}" onclick="go('${n.v}')">${I(n.i)}<span>${n.t}</span></button>`).join('');
-  $('#sideFoot').innerHTML = `Veriler bu tarayıcıda saklanır.<br><button onclick="exportAll()">Yedek indir</button> · <button onclick="go('settings')">Ayarlar</button>`;
+    `<button class="nav-item ${ui.view === n.v ? 'active' : ''}" onclick="go('${n.v}')">${I(n.i)}<span>${n.t}</span></button>` + (n.v === 'report' ? dlNav : '')).join('');
+  $('#sideFoot').innerHTML = `Veriler bu tarayıcıda saklanır.<br><button onclick="exportAll()">Tüm verileri yedekle (.json)</button> · <button onclick="go('settings')">Ayarlar</button>`;
 }
 function renderTop(){
   const el = $('#topbar'); const m = curMatch();
@@ -874,7 +878,7 @@ function renderTop(){
       <span class="srv ${serve === 'O' ? 'on' : ''}" title="Servis rakipte">${I('ball')}</span>
     </div>
     <div class="pills">${pills}${rot}</div>
-    <div class="tb-actions"><button class="btn" onclick="undo()" title="Son işlemi geri al (Ctrl+Z)">${I('undo')} Geri Al</button></div>`;
+    <div class="tb-actions"><button class="btn" onclick="exportMatch('${m.id}')" title="Bu maçı başka cihaza aktarmak için indir">${I('dl')} Maçı indir (.json)</button><button class="btn" onclick="undo()" title="Son işlemi geri al (Ctrl+Z)">${I('undo')} Geri Al</button></div>`;
 }
 function emptyState(msg, btn){ return `<div class="card gate"><div class="gate-ic">${I('file')}</div><p>${msg}</p><div class="gate-btns">${btn || `<button class="btn pri" onclick="go('matches')">${I('cal')} Maçlar</button>`}</div></div>`; }
 
@@ -1465,7 +1469,7 @@ function renderReport(){
   if (typeof ui.reportScope === 'number' && !C.sets[ui.reportScope]) ui.reportScope = 'all';
   const btn = (k, l) => `<button class="${ui.reportScope === k ? 'on' : ''}" onclick="ui.reportScope=${typeof k === 'number' ? k : `'${k}'`};renderReport()">${l}</button>`;
   const bar = `<div class="toolbar no-print"><div class="seg">${btn('all', 'Tüm Maç')}${started.map(n => btn(n, n + '. Set')).join('')}${started.length > 1 ? btn('stack', 'Tüm setler alt alta') : ''}</div>
-    <span class="grow"></span><button class="btn" onclick="exportReportCsv()">${I('dl')} Excel (CSV)</button><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>`;
+    <span class="grow"></span><button class="btn" onclick="exportMatch('${m.id}')" title="Bu maçı başka cihaza aktarmak için indir">${I('dl')} Maç dosyası (.json) — başka cihaza aktar</button><button class="btn" onclick="exportReportCsv()">${I('dl')} Excel raporu (CSV)</button><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>`;
   if (!started.length){ root.innerHTML = bar + emptyState('Bu maçta henüz set başlamadı.', `<button class="btn pri" onclick="go('live')">${I('ball')} Canlı Maç</button>`); return; }
   const body = ui.reportScope === 'stack' ? reportSheet(m, C, 'all') + started.map(n => reportSheet(m, C, n)).join('') : reportSheet(m, C, ui.reportScope);
   root.innerHTML = bar + body;
@@ -1966,11 +1970,11 @@ function renderMatches(){
     const cur = m.id === db.currentMatchId;
     return `<tr class="${cur ? 'hl' : ''}"><td>${esc(fmtDate(m.date))}</td><td class="b">${esc(m.teamName)}</td><td>${esc(m.opp)}</td><td class="muted">${esc([m.place, m.comp].filter(Boolean).join(' · '))}</td>
       <td class="c b ${C.winner === 'U' ? 'pos' : C.winner === 'O' ? 'neg' : ''}">${C.wonU}-${C.wonO}</td><td class="muted">${sets || '–'}</td><td>${C.status === 'over' ? 'Bitti' : '<span class="pos b">Devam ediyor</span>'}</td>
-      <td style="white-space:nowrap"><button class="btn sm ${cur ? '' : 'pri'}" onclick="openMatch('${m.id}','live')">${I('play')} Aç</button> <button class="btn sm" onclick="openMatch('${m.id}','report')">${I('file')} Rapor</button>
-      <button class="icon-btn ed" title="Maç bilgilerini düzenle" onclick="openMatchInfo('${m.id}')">${I('edit')}</button><button class="icon-btn ed" title="Bu maçı dosya olarak indir" onclick="exportMatch('${m.id}')">${I('dl')}</button><button class="icon-btn" title="Sil" onclick="delMatch('${m.id}')">${I('trash')}</button></td></tr>`;
+      <td style="white-space:nowrap"><button class="btn sm ${cur ? '' : 'pri'}" onclick="openMatch('${m.id}','live')">${I('play')} Aç</button> <button class="btn sm" onclick="openMatch('${m.id}','report')">${I('file')} Rapor</button> <button class="btn sm" onclick="exportMatch('${m.id}')" title="Bu maçı başka cihaza aktarmak için indir">${I('dl')} Maçı indir (.json)</button>
+      <button class="icon-btn ed" title="Maç bilgilerini düzenle" onclick="openMatchInfo('${m.id}')">${I('edit')}</button><button class="icon-btn" title="Sil" onclick="delMatch('${m.id}')">${I('trash')}</button></td></tr>`;
   }).join('');
   root.innerHTML = `<div class="toolbar"><b style="font-size:16px">Maçlar</b><span class="muted">${db.matches.length} maç</span><span class="grow"></span>
-      <button class="btn" onclick="$('#fileIn').click()">${I('ul')} Dosyadan yükle</button><button class="btn" onclick="exportAll()">${I('dl')} Tüm verileri yedekle</button><button class="btn pri" onclick="openNewMatch()">${I('plus')} Yeni Maç</button></div>
+      <button class="btn" onclick="$('#fileIn').click()">${I('ul')} Maç / yedek yükle (.json)</button><button class="btn" onclick="exportAll()">${I('dl')} Tüm verileri yedekle (.json)</button><button class="btn pri" onclick="openNewMatch()">${I('plus')} Yeni Maç</button></div>
     <div class="card"><div class="tw"><table class="tbl"><thead><tr><th>Tarih</th><th>Takım</th><th>Rakip</th><th>Yer / Lig</th><th class="c">Sonuç</th><th>Setler</th><th>Durum</th><th></th></tr></thead>
       <tbody>${rows || `<tr><td colspan="8" class="empty">Henüz maç yok. <button class="link" onclick="openNewMatch()">Yeni maç başlat</button> veya <button class="link" onclick="loadDemo()">demo maç yükle</button>.</td></tr>`}</tbody></table></div></div>`;
 }
@@ -2174,7 +2178,7 @@ function renderSeason(){
   root.innerHTML = `
     <div class="toolbar no-print"><b style="font-size:16px">Sezon Raporu</b>
       ${teams.length > 1 ? `<select class="inp sm" onchange="ui.seasonTeam=this.value;ui.seasonSel=null;renderSeason()">${teams.map(t => `<option value="${t.id}" ${t.id === ui.seasonTeam ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : `<span class="muted">${esc(team ? team.name : '')}</span>`}
-      <span class="grow"></span><button class="btn" onclick="exportSeasonCsv()">${I('dl')} Excel (CSV)</button><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>
+      <span class="grow"></span><button class="btn" onclick="exportSeasonCsv()">${I('dl')} Excel raporu (CSV)</button><button class="btn pri" onclick="printOrShare(ui.view)">${I('print')} PDF / Yazdır</button></div>
     <div class="card no-print" style="margin-bottom:12px"><div class="sub-h" style="margin-top:0">Rapora dahil edilen maçlar</div><div class="chips">
       ${matches.map(m => `<label class="chip ${ui.seasonSel.has(m.id) ? 'sel' : ''}" style="cursor:pointer"><input type="checkbox" ${ui.seasonSel.has(m.id) ? 'checked' : ''} onchange="toggleSeason('${m.id}')"> ${esc(fmtDate(m.date))} · ${esc(m.opp)}</label>`).join('')}</div></div>
     <div class="sheet">
@@ -2460,7 +2464,8 @@ function renderSettings(){
           Örnek: <code>5R+ 9A#</code> → 5 numara positive reception, 9 numara attack kill.</div></div>
       <div class="card"><div class="card-h"><h3>Veri & yedek</h3></div>
         <p class="muted sm" style="margin-top:0">Tüm veriler bu tarayıcının hafızasında durur. Tarayıcı verilerini temizlersen kaybolur — düzenli yedek indir.</p>
-        <div class="toolbar"><button class="btn pri" onclick="exportAll()">${I('dl')} Yedek indir (.json)</button><button class="btn" onclick="$('#fileIn').click()">${I('ul')} Yedekten / dosyadan yükle</button></div>
+        <div class="toolbar"><button class="btn pri" onclick="exportAll()">${I('dl')} Tüm verileri yedekle (.json)</button><button class="btn" onclick="$('#fileIn').click()">${I('ul')} Maç yükle / yedek yükle (.json)</button></div>
+        ${m ? `<div class="toolbar"><button class="btn" onclick="exportMatch('${m.id}')" title="Bu maçı başka cihaza aktarmak için indir">${I('dl')} Maç dosyası (.json) — başka cihaza aktar</button></div>` : ''}
         <div class="toolbar"><button class="btn" onclick="loadDemo()">${I('play')} Demo maç yükle</button><button class="btn dan" onclick="wipeAll()">${I('trash')} Tüm verileri sil</button></div>
         <div class="muted sm">${db.teams.length} takım · ${db.matches.length} maç</div></div>
       <div class="card" style="grid-column:1/-1"><div class="card-h"><h3>Telefon / tablette kullanma</h3><span class="muted sm">Şu an: ${!/^https?:$/.test(location.protocol) ? 'yerel dosyadan açık' : IS_STANDALONE ? 'Ana Ekran uygulaması olarak açık ✓' : 'tarayıcı sekmesinde açık'}</span></div>
@@ -2479,9 +2484,20 @@ function applyFlowToMatch(){
   ask('Bu sayı kuralları açık maça uygulansın mı? Skor ve istatistikler yeni kurallarla yeniden hesaplanır.', 'Uygula', () => { const sn = takeSnap(m); m.flow = clone(db.settings.flow); pushSnap(sn, 'kural değişikliği'); saveDb(); render(); toast('Kurallar maça uygulandı', 'ok'); }, false);
 }
 function exportAll(){ download(`voleystat_yedek_${todayIso()}.json`, JSON.stringify(Object.assign({type:'voleystat-backup'}, db)), 'application/json'); if (!IS_IOS) toast('Yedek indirildi', 'ok'); }
+function matchFileName(m){
+  const part = (v, fb) => String(v || '').replace(/İ/g, 'i').replace(/I/g, 'i').toLowerCase()
+    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || fb;
+  const team = part(m && m.teamName, 'takim');
+  const opp = part(m && m.opp, 'rakip');
+  const rawDate = String(m && m.date || '').trim();
+  const dt = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : part(rawDate, todayIso());
+  return `${team}-${opp}-${dt}.json`;
+}
 function exportMatch(id){
   const m = db.matches.find(x => x.id === id); if (!m) return;
-  download(`${slug(m.teamName)}_${slug(m.opp)}_${m.date || ''}.json`, JSON.stringify({type:'voleystat-match', match:m, team:db.teams.find(t => t.id === m.teamId) || null}), 'application/json');
+  download(matchFileName(m), JSON.stringify({type:'voleystat-match', match:m, team:db.teams.find(t => t.id === m.teamId) || null}), 'application/json');
+  toast('Diğer cihazda Ayarlar & Yedek → Maç yükle ile açın.', 'ok');
 }
 /* ---- İçe aktarma ----
    Kimlikler HTML'e ham basıldığı için yalnızca ID_RE biçimindekiler tutulur; geçersizler REDDEDİLMEZ, tüm referanslarla birlikte
@@ -2504,12 +2520,25 @@ function decodeImportBuffer(buf){
   else s = new TextDecoder('utf-8').decode(u.subarray(u.length >= 3 && u[0] === 0xEF && u[1] === 0xBB && u[2] === 0xBF ? 3 : 0));
   return s;
 }
+// Excel / CSV rapor dosyası mı? (JSON hiçbir zaman CSV sayılmaz)
+function isCsvReport(text, fileName){
+  const t = String(text ?? '').replace(/^[\uFEFF\u200B\s]+/, '');
+  if (!t || t[0] === '{' || t[0] === '[') return false;
+  if (/\.csv$/i.test(String(fileName || '').trim())) return true;
+  const lines = t.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 10);
+  if (lines.some(l => /(?:^|;)"?no"?\s*[;,]\s*"?oyuncu"?/i.test(l))) return true;
+  if (lines.filter(l => (l.match(/;/g) || []).length >= 2).length >= 2) return true;
+  return false;
+}
 // Metin → JSON; hata nedenini düz metin (esc'siz) döndürür.
-function parseImportText(text){
+function parseImportText(text, fileName){
   const t = String(text ?? '').replace(/^[﻿​\s]+/, '').replace(/[﻿​\s]+$/, '');
   if (!t) return {ok:false, msg:'Dosya boş.'};
   try { return {ok:true, data:JSON.parse(t)}; }
-  catch (e){ return {ok:false, msg:`Dosya JSON değil (ilk karakterler: ${t.slice(0, 40)})` + (t[0] === '<' ? ' — bu bir web sayfası; yedek dosyası yerine sayfa kaydedilmiş olabilir. Yedeği "Yedek indir" ile yeniden alın.' : '')}; }
+  catch (e){
+    if (isCsvReport(t, fileName)) return {ok:false, msg:'Bu bir Excel rapor dosyası (yalnız özet). Maçı başka cihaza aktarmak için Maçlar ekranında maçın Dışa aktar (.json) düğmesini kullanın.'};
+    return {ok:false, msg:`Dosya JSON değil (ilk karakterler: ${t.slice(0, 40)})` + (t[0] === '<' ? ' — bu bir web sayfası; yedek dosyası yerine sayfa kaydedilmiş olabilir. Yedeği "Tüm verileri yedekle (.json)" ile yeniden alın.' : '')};
+  }
 }
 // JSON → {kind:'match'|'backup', data:{teams,matches,drills,...}} ya da {kind:null, reason}
 function normalizeImport(raw){
@@ -2622,12 +2651,12 @@ function importError(msg){
 function importFile(inp){
   const file = inp.files && inp.files[0]; inp.value = ''; if (!file) return;
   const rd = new FileReader();
-  rd.onload = () => { try { handleImportText(decodeImportBuffer(rd.result)); } catch (e){ importError('Dosya işlenemedi: ' + (e && e.message || e)); } };
+  rd.onload = () => { try { handleImportText(decodeImportBuffer(rd.result), file.name); } catch (e){ importError('Dosya işlenemedi: ' + (e && e.message || e)); } };
   rd.onerror = () => importError('Dosya okunamadı: tarayıcı dosyayı açamadı. Dosyayı yeniden indirip tekrar deneyin.');
   rd.readAsArrayBuffer(file);
 }
-function handleImportText(text){
-  const p = parseImportText(text); if (!p.ok) return importError(p.msg);
+function handleImportText(text, fileName){
+  const p = parseImportText(text, fileName); if (!p.ok) return importError(p.msg);
   const n = normalizeImport(p.data); if (!n.kind) return importError(n.reason);
   const s = sanitizeImport(n.data); if (!s.ok) return importError('Dosya yüklenmedi — ' + s.reason);
   const data = s.data, fixNote = s.remapped ? ` (${s.remapped} geçersiz kimlik güvenli biçimde yeniden atandı)` : '';
@@ -2823,6 +2852,20 @@ function selfTestImport(){
   T('nesne biçimli matches (kimlik→maç) okunur', normalizeImport({teams:{}, matches:{m1:mk()}}).data.matches.length === 1);
   T('(-) alakasız JSON → kind null + neden', (() => { const r = normalizeImport({foo:1}); return r.kind === null && /teams \/ matches/.test(r.reason); })());
   T('(-) JSON sayı/metin → kind null', normalizeImport(5).kind === null && normalizeImport('x').kind === null);
+  // 9 CSV / Excel rapor tanıma
+  const csvRep = '\uFEFFTakım - Rakip;30.11.2026;Tüm maç;Sonuç 2-3\r\n\r\nNo;Oyuncu;Pozisyon;Set 1\r\n3;Ayşe;Smaçör;1';
+  const csvRes = parseImportText(csvRep);
+  T('CSV rapor içeriği tanınır + Türkçe yönlendirme', isCsvReport(csvRep) && !csvRes.ok && /Excel rapor dosyası/.test(csvRes.msg) && /Dışa aktar \(\.json\)/.test(csvRes.msg));
+  T('.csv uzantılı özet dosya tanınır', !parseImportText('a;b;c', 'mac_raporu.csv').ok && /Excel rapor dosyası/.test(parseImportText('a;b;c', 'mac_raporu.csv').msg));
+  T('(-) geçerli JSON CSV sanılmaz', !isCsvReport(json) && parseImportText(json).ok);
+  const jsonSemi = JSON.stringify(Object.assign({}, single(), {note:'No;Oyuncu;Pozisyon;Set 1'}));
+  T('(-) içinde No;Oyuncu geçen JSON (.csv adıyla bile) CSV sanılmaz', !isCsvReport(jsonSemi, 'rapor.csv') && parseImportText(jsonSemi, 'rapor.csv').ok);
+  T('(-) bozuk JSON ve HTML CSV sanılmaz', !isCsvReport('{"a":1,,,') && !isCsvReport('<html><body>x'));
+  // 10 maç JSON dosya adı biçimi
+  T('maç dosya adı: <takım>-<rakip>-<tarih>.json', matchFileName({teamName:'İstanbul Gençlik', opp:'Ankara Spor', date:'2026-11-30'}) === 'istanbul-genclik-ankara-spor-2026-11-30.json');
+  T('(-) eksik alanlarda güvenli dosya adı (.json, boş parça yok)', /^[a-z0-9-]+-\d{4}-\d{2}-\d{2}\.json$/.test(matchFileName({teamName:'', opp:'', date:''})) && !/--|\s|_\.json/.test(matchFileName({teamName:'', opp:'', date:''})));
+  const badFn = matchFileName({teamName:'../A<B>', opp:'C/D?E', date:'../bad'});
+  T('(-) özel/yol karakterleri temizlenir', /^[a-z0-9-]+\.json$/.test(badFn) && !/[<>?\/\\_\s]/.test(badFn) && badFn.indexOf('..') < 0);
   const fails = res.filter(r => !r.ok).map(r => r.name);
   console.log(`selfTestImport: ${res.length - fails.length}/${res.length} geçti`, fails.length ? 'BAŞARISIZ: ' + fails.join(' | ') : '');
   return {total:res.length, pass:res.length - fails.length, fails};
